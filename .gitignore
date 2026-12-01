@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+target/
+.DS_Store
+tools/lunar/node_modules/
