@@ -90,27 +90,13 @@ impl PlannerBiz {
                 ));
             }
         }
-        let wanted = f.assignee_user_id.as_deref();
-        if wanted == current_assignee {
-            return Ok(());
-        }
-        if let Some(a) = wanted {
-            if a != scope.user_id && !scope.role.manages() {
-                return Err(Status::permission_denied(
-                    "only owners and admins assign other people",
-                ));
-            }
-            if !self.orgs.role(a, &scope.org_id).await?.is_member() {
-                return Err(Status::invalid_argument(
-                    "assignee is not a member of this organization",
-                ));
-            }
-        } else if !scope.role.manages() && current_assignee.is_some() {
-            return Err(Status::permission_denied(
-                "only owners and admins clear the person in charge",
-            ));
-        }
-        Ok(())
+        super::check_assignee(
+            self.orgs.as_ref(),
+            scope,
+            f.assignee_user_id.as_deref(),
+            current_assignee,
+        )
+        .await
     }
 
     fn row_from_fields(

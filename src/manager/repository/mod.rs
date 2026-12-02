@@ -7,7 +7,11 @@ use sqlx::{MySql, MySqlPool, Row, Transaction};
 
 use crate::manager::biz::lunar::LunarMonth;
 
+mod tasks;
+pub use tasks::{ProjectRow, TaskRow, TaskView};
+
 pub const ITEM_DATE: &str = "date";
+pub const ITEM_TASK: &str = "task";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DateRow {
@@ -104,7 +108,7 @@ fn contact_from_row(r: &sqlx::mysql::MySqlRow) -> Result<ContactRow, sqlx::Error
     })
 }
 
-fn placeholders(n: usize) -> String {
+pub(crate) fn placeholders(n: usize) -> String {
     vec!["?"; n].join(", ")
 }
 
@@ -147,25 +151,38 @@ impl PlannerRepository {
 
     // -- dates -------------------------------------------------------------------------------
 
-    async fn attach_reminders(&self, rows: &mut [DateRow]) -> Result<(), sqlx::Error> {
-        if rows.is_empty() {
-            return Ok(());
+    /// Reminder rules of items, by item id, days descending.
+    pub(crate) async fn reminder_rules(
+        &self,
+        item_type: &str,
+        ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, Vec<i32>>, sqlx::Error> {
+        let mut out: std::collections::HashMap<String, Vec<i32>> = Default::default();
+        if ids.is_empty() {
+            return Ok(out);
         }
         let sql = format!(
             "SELECT item_id, days_before FROM planner_reminder_rules \
              WHERE item_type = ? AND item_id IN ({}) ORDER BY days_before DESC",
-            placeholders(rows.len())
+            placeholders(ids.len())
         );
-        let mut q = sqlx::query(&sql).bind(ITEM_DATE);
-        for r in rows.iter() {
-            q = q.bind(&r.id);
+        let mut q = sqlx::query(&sql).bind(item_type);
+        for id in ids {
+            q = q.bind(*id);
         }
         for rec in q.fetch_all(&self.pool).await? {
             let id: String = rec.try_get("item_id")?;
             let days: i16 = rec.try_get("days_before")?;
-            if let Some(row) = rows.iter_mut().find(|r| r.id == id) {
-                row.remind_days_before.push(days as i32);
-            }
+            out.entry(id).or_default().push(days as i32);
+        }
+        Ok(out)
+    }
+
+    async fn attach_reminders(&self, rows: &mut [DateRow]) -> Result<(), sqlx::Error> {
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        let mut rules = self.reminder_rules(ITEM_DATE, &ids).await?;
+        for r in rows.iter_mut() {
+            r.remind_days_before = rules.remove(&r.id).unwrap_or_default();
         }
         Ok(())
     }
@@ -221,13 +238,14 @@ impl PlannerRepository {
         Ok(rows.pop())
     }
 
-    async fn replace_reminders(
+    pub(crate) async fn replace_reminders(
         tx: &mut Transaction<'_, MySql>,
+        item_type: &str,
         item_id: &str,
         days: &[i32],
     ) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM planner_reminder_rules WHERE item_type = ? AND item_id = ?")
-            .bind(ITEM_DATE)
+            .bind(item_type)
             .bind(item_id)
             .execute(&mut **tx)
             .await?;
@@ -235,7 +253,7 @@ impl PlannerRepository {
             sqlx::query(
                 "INSERT INTO planner_reminder_rules (item_type, item_id, days_before) VALUES (?, ?, ?)",
             )
-            .bind(ITEM_DATE)
+            .bind(item_type)
             .bind(item_id)
             .bind(*d as i16)
             .execute(&mut **tx)
@@ -274,7 +292,7 @@ impl PlannerRepository {
         .bind(d.updated_at)
         .execute(&mut *tx)
         .await?;
-        Self::replace_reminders(&mut tx, &d.id, &d.remind_days_before).await?;
+        Self::replace_reminders(&mut tx, ITEM_DATE, &d.id, &d.remind_days_before).await?;
         tx.commit().await
     }
 
@@ -312,7 +330,7 @@ impl PlannerRepository {
             tx.rollback().await?;
             return Ok(false);
         }
-        Self::replace_reminders(&mut tx, &d.id, &d.remind_days_before).await?;
+        Self::replace_reminders(&mut tx, ITEM_DATE, &d.id, &d.remind_days_before).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -357,9 +375,11 @@ impl PlannerRepository {
 
     /// Records the reminder and queues its notification in one transaction. Returns false (and
     /// queues nothing) when that reminder was already sent.
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_reminder(
         &self,
         outbox: &MySqlOutbox,
+        item_type: &str,
         item_id: &str,
         occurrence: NaiveDate,
         days_before: i32,
@@ -371,7 +391,7 @@ impl PlannerRepository {
             "INSERT IGNORE INTO planner_reminder_sent \
              (item_type, item_id, occurrence_date, days_before, sent_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(ITEM_DATE)
+        .bind(item_type)
         .bind(item_id)
         .bind(occurrence)
         .bind(days_before as i16)

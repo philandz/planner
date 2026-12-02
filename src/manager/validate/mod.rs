@@ -212,6 +212,126 @@ pub fn contact_input(input: Option<&pb::ContactInput>) -> Result<ContactFields, 
     })
 }
 
+/// A task input, checked and normalised.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskFields {
+    pub title: String,
+    pub note: String,
+    pub project_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub priority: i32,
+    pub due_date: Option<NaiveDate>,
+    pub due_time: Option<String>,
+    pub repeat: Option<crate::manager::biz::recurrence::Repeat>,
+    pub estimate_minutes: i32,
+    pub date_id: Option<String>,
+    pub budget_id: Option<String>,
+    pub assignee_user_id: Option<String>,
+    pub remind_days_before: Vec<i32>,
+}
+
+fn reminders(days: &[i32]) -> Result<Vec<i32>, Status> {
+    let mut remind: Vec<i32> = days.to_vec();
+    if remind.iter().any(|d| !(0..=MAX_REMIND_DAYS).contains(d)) {
+        return Err(Status::invalid_argument(format!(
+            "remind_days_before values must be 0-{MAX_REMIND_DAYS}"
+        )));
+    }
+    remind.sort_unstable_by(|a, b| b.cmp(a));
+    remind.dedup();
+    if remind.len() > MAX_REMINDERS {
+        return Err(Status::invalid_argument(format!(
+            "at most {MAX_REMINDERS} reminders"
+        )));
+    }
+    Ok(remind)
+}
+
+pub fn task_input(input: Option<&pb::TaskInput>) -> Result<TaskFields, Status> {
+    let i = input.ok_or_else(|| Status::invalid_argument("task is required"))?;
+    let due_date = if i.due_date.trim().is_empty() {
+        None
+    } else {
+        let d = parse_date("due_date", &i.due_date)?;
+        if !(2000..=2199).contains(&chrono::Datelike::year(&d)) {
+            return Err(Status::invalid_argument(
+                "due_date must be between 2000 and 2199",
+            ));
+        }
+        Some(d)
+    };
+    let due_time = match i.due_time.trim() {
+        "" => None,
+        t => {
+            chrono::NaiveTime::parse_from_str(t, "%H:%M")
+                .map_err(|_| Status::invalid_argument("due_time must be HH:MM"))?;
+            if due_date.is_none() {
+                return Err(Status::invalid_argument("due_time needs a due_date"));
+            }
+            Some(t.to_string())
+        }
+    };
+    let repeat = crate::manager::biz::recurrence::Repeat::parse(&i.repeat)
+        .map_err(|e| Status::invalid_argument(format!("repeat: {e}")))?;
+    if repeat.is_some() && due_date.is_none() {
+        return Err(Status::invalid_argument(
+            "a repeating task needs a due_date",
+        ));
+    }
+    let remind = reminders(&i.remind_days_before)?;
+    if !remind.is_empty() && due_date.is_none() {
+        return Err(Status::invalid_argument("reminders need a due_date"));
+    }
+    if !(0..=3).contains(&i.priority) {
+        return Err(Status::invalid_argument("priority must be 0-3"));
+    }
+    if !(0..=10_000).contains(&i.estimate_minutes) {
+        return Err(Status::invalid_argument("estimate_minutes must be 0-10000"));
+    }
+    Ok(TaskFields {
+        title: text("title", &i.title, 300, true)?,
+        note: text("note", &i.note, 5000, false)?,
+        project_id: optional_id("project_id", &i.project_id)?,
+        parent_id: optional_id("parent_id", &i.parent_id)?,
+        priority: i.priority,
+        due_date,
+        due_time,
+        repeat,
+        estimate_minutes: i.estimate_minutes,
+        date_id: optional_id("date_id", &i.date_id)?,
+        budget_id: optional_id("budget_id", &i.budget_id)?,
+        assignee_user_id: optional_id("assignee_user_id", &i.assignee_user_id)?,
+        remind_days_before: remind,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectFields {
+    pub name: String,
+    pub color: String,
+    pub note: String,
+    pub budget_id: Option<String>,
+    pub archived: bool,
+}
+
+pub fn project_input(input: Option<&pb::ProjectInput>) -> Result<ProjectFields, Status> {
+    let p = input.ok_or_else(|| Status::invalid_argument("project is required"))?;
+    let color = p.color.trim().to_string();
+    let hex = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+    if !color.is_empty() && !hex {
+        return Err(Status::invalid_argument("color must be #RRGGBB"));
+    }
+    Ok(ProjectFields {
+        name: text("name", &p.name, 120, true)?,
+        color,
+        note: text("note", &p.note, 2000, false)?,
+        budget_id: optional_id("budget_id", &p.budget_id)?,
+        archived: p.archived,
+    })
+}
+
 /// `from..=to`, at most [`crate::manager::biz::recurrence::MAX_WINDOW_DAYS`] days.
 pub fn window(from: &str, to: &str) -> Result<(NaiveDate, NaiveDate), Status> {
     let f = parse_date("from", from)?;
@@ -313,6 +433,69 @@ mod tests {
             f(&mut i);
             assert!(date_input(Some(&i), &cal).is_err(), "{i:?}");
         }
+    }
+
+    #[test]
+    fn task_inputs() {
+        let ok = pb::TaskInput {
+            title: " Mua hoa ".into(),
+            due_date: "2026-12-05".into(),
+            due_time: "08:30".into(),
+            repeat: "freq=weekly".into(),
+            remind_days_before: vec![0, 1],
+            priority: 2,
+            ..Default::default()
+        };
+        let f = task_input(Some(&ok)).unwrap();
+        assert_eq!(f.title, "Mua hoa");
+        assert_eq!(f.repeat.unwrap().to_rule(), "FREQ=WEEKLY;INTERVAL=1");
+        assert_eq!(f.remind_days_before, vec![1, 0]);
+        for bad in [
+            pb::TaskInput {
+                title: "x".into(),
+                due_time: "08:30".into(),
+                ..Default::default()
+            },
+            pb::TaskInput {
+                title: "x".into(),
+                repeat: "FREQ=DAILY".into(),
+                ..Default::default()
+            },
+            pb::TaskInput {
+                title: "x".into(),
+                remind_days_before: vec![0],
+                ..Default::default()
+            },
+            pb::TaskInput {
+                title: "x".into(),
+                priority: 4,
+                ..Default::default()
+            },
+            pb::TaskInput {
+                title: "x".into(),
+                due_date: "2026-12-05".into(),
+                due_time: "25:00".into(),
+                ..Default::default()
+            },
+            pb::TaskInput {
+                title: "".into(),
+                ..Default::default()
+            },
+        ] {
+            assert!(task_input(Some(&bad)).is_err(), "{bad:?}");
+        }
+        assert!(project_input(Some(&pb::ProjectInput {
+            name: "Nhà".into(),
+            color: "#12ab9F".into(),
+            ..Default::default()
+        }))
+        .is_ok());
+        assert!(project_input(Some(&pb::ProjectInput {
+            name: "Nhà".into(),
+            color: "red".into(),
+            ..Default::default()
+        }))
+        .is_err());
     }
 
     #[test]

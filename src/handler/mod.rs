@@ -130,4 +130,111 @@ impl PlannerService for PlannerHandler {
             self.biz.delete_contact(&user, &r.into_inner().id).await?,
         ))
     }
+
+    async fn list_tasks(
+        &self,
+        r: Request<pb::ListTasksRequest>,
+    ) -> Result<Response<pb::ListTasksResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.list_tasks(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn get_task(&self, r: Request<pb::GetTaskRequest>) -> Result<Response<pb::Task>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.get_task(&user, &r.into_inner().id).await?,
+        ))
+    }
+
+    async fn create_task(
+        &self,
+        r: Request<pb::CreateTaskRequest>,
+    ) -> Result<Response<pb::Task>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.create_task(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn update_task(
+        &self,
+        r: Request<pb::UpdateTaskRequest>,
+    ) -> Result<Response<pb::Task>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.update_task(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn complete_task(
+        &self,
+        r: Request<pb::CompleteTaskRequest>,
+    ) -> Result<Response<pb::CompleteTaskResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.complete_task(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn delete_task(
+        &self,
+        r: Request<pb::DeleteTaskRequest>,
+    ) -> Result<Response<pb::DeleteTaskResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.delete_task(&user, &r.into_inner().id).await?,
+        ))
+    }
+
+    async fn reorder_tasks(
+        &self,
+        r: Request<pb::ReorderTasksRequest>,
+    ) -> Result<Response<pb::ReorderTasksResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.reorder_tasks(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn list_projects(
+        &self,
+        r: Request<pb::ListProjectsRequest>,
+    ) -> Result<Response<pb::ListProjectsResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.list_projects(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn create_project(
+        &self,
+        r: Request<pb::CreateProjectRequest>,
+    ) -> Result<Response<pb::Project>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.create_project(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn update_project(
+        &self,
+        r: Request<pb::UpdateProjectRequest>,
+    ) -> Result<Response<pb::Project>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.update_project(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn delete_project(
+        &self,
+        r: Request<pb::DeleteProjectRequest>,
+    ) -> Result<Response<pb::DeleteProjectResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.delete_project(&user, &r.into_inner().id).await?,
+        ))
+    }
 }

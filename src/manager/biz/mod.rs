@@ -5,6 +5,7 @@ pub mod dates;
 pub mod lunar;
 pub mod recurrence;
 pub mod reminders;
+pub mod tasks;
 
 use std::sync::Arc;
 
@@ -41,6 +42,36 @@ impl Scope {
     pub fn can_edit(&self, created_by: &str, assignee: Option<&str>) -> bool {
         self.role.manages() || created_by == self.user_id || assignee == Some(self.user_id.as_str())
     }
+}
+
+/// Assignee rules shared by dates and tasks (ADR-0001 §4): the person must be a member, and only
+/// owner/admin assign someone else or clear the person in charge.
+pub(crate) async fn check_assignee(
+    orgs: &dyn OrgDirectory,
+    scope: &Scope,
+    wanted: Option<&str>,
+    current: Option<&str>,
+) -> Result<(), Status> {
+    if wanted == current {
+        return Ok(());
+    }
+    if let Some(a) = wanted {
+        if a != scope.user_id && !scope.role.manages() {
+            return Err(Status::permission_denied(
+                "only owners and admins assign other people",
+            ));
+        }
+        if !orgs.role(a, &scope.org_id).await?.is_member() {
+            return Err(Status::invalid_argument(
+                "assignee is not a member of this organization",
+            ));
+        }
+    } else if !scope.role.manages() && current.is_some_and(|c| c != scope.user_id) {
+        return Err(Status::permission_denied(
+            "only owners and admins clear the person in charge",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn db_err(e: impl std::fmt::Display) -> Status {

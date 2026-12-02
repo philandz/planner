@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 
 use crate::manager::biz::lunar::LunarDate;
-use crate::manager::repository::{ContactRow, DateRow};
+use crate::manager::repository::{ContactRow, DateRow, ProjectRow, TaskRow};
 use crate::pb::service::planner as pb;
 
 pub fn fmt_date(d: NaiveDate) -> String {
@@ -62,5 +62,52 @@ pub fn contact_to_pb(c: &ContactRow) -> pb::Contact {
         created_by: c.created_by.clone(),
         created_at: c.created_at,
         updated_at: c.updated_at,
+    }
+}
+
+pub fn task_to_pb(t: &TaskRow) -> pb::Task {
+    pb::Task {
+        id: t.id.clone(),
+        org_id: t.org_id.clone(),
+        project_id: t.project_id.clone().unwrap_or_default(),
+        parent_id: t.parent_id.clone().unwrap_or_default(),
+        title: t.title.clone(),
+        note: t.note.clone(),
+        status: t.status.clone(),
+        priority: t.priority,
+        due_date: t.due_date.map(fmt_date).unwrap_or_default(),
+        due_time: t.due_time.clone().unwrap_or_default(),
+        tz: t.tz.clone(),
+        repeat: t.repeat_rule.clone(),
+        estimate_minutes: t.estimate_minutes,
+        date_id: t.date_id.clone().unwrap_or_default(),
+        budget_id: t.budget_id.clone().unwrap_or_default(),
+        assignee_user_id: t.assignee_user_id.clone().unwrap_or_default(),
+        remind_days_before: t.remind_days_before.clone(),
+        sort_order: t.sort_order,
+        completed_at: t.completed_at.unwrap_or(0),
+        completed_by: t.completed_by.clone().unwrap_or_default(),
+        created_by: t.created_by.clone(),
+        created_at: t.created_at,
+        updated_at: t.updated_at,
+        subtask_count: t.subtask_count,
+        subtask_done: t.subtask_done,
+    }
+}
+
+pub fn project_to_pb(p: &ProjectRow) -> pb::Project {
+    pb::Project {
+        id: p.id.clone(),
+        org_id: p.org_id.clone(),
+        name: p.name.clone(),
+        color: p.color.clone(),
+        note: p.note.clone(),
+        budget_id: p.budget_id.clone().unwrap_or_default(),
+        archived: p.archived,
+        open_count: p.open_count,
+        done_count: p.done_count,
+        created_by: p.created_by.clone(),
+        created_at: p.created_at,
+        updated_at: p.updated_at,
     }
 }
