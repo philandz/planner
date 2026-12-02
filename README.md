@@ -1,7 +1,7 @@
 # planner
 
-Life OS service for **important dates** (`/dates`) and, in later phases, tasks and calendar
-events. Org = workspace (ADR-0001): every member of the selected org sees its dates; members edit
+Life OS service for **important dates** (`/dates`) and **tasks** (`/tasks`); calendar events
+come next. Org = workspace (ADR-0001): every member of the selected org sees its dates; members edit
 what they created or are in charge of, owners/admins edit everything. The org must have the
 `planner` module switched on (identity `IsModuleEnabled`, ADR-0002).
 
@@ -46,6 +46,20 @@ Needs the sibling checkouts `../protobuf` and `../libs`, like the other services
   and daily; a reminder can go out up to 3 days late while the occurrence is still ahead.
   `planner_reminder_sent` makes each one go out once. They go to the person in charge, else the
   creator, if still a member.
+
+## Tasks
+
+- Views: **Inbox** (no project, no due date), **Today** (due today or overdue), **Upcoming**,
+  a **project**, **Done** (last 100). Subtasks are one level deep and follow the parent's project.
+- Due date with optional time (`HH:MM`, zone in `tz`, default Asia/Ho_Chi_Minh).
+- **Repeat** `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY;INTERVAL=n`, counted from the first due date
+  (31/01 monthly → 28/02 → 31/03). Ticking a repeating task opens the next one — after both its
+  due date and today — with its subtasks copied open; `next_task_id` makes that happen once even
+  if it is reopened and ticked again.
+- Any member may tick a task done or open (`completed_by` records who); editing and deleting
+  follow ADR-0001 (own or in charge; owner/admin all). Deleting a project sends its tasks to the
+  Inbox; deleting a task deletes its subtasks.
+- Reminders on the due date (`remind_days_before`) go through the same daily sweep as dates.
 
 ## Lunar calendar
 
