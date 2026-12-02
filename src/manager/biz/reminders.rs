@@ -19,13 +19,14 @@ use super::lunar::LunarCalendar;
 use super::recurrence;
 use super::PlannerBiz;
 use crate::converters::fmt_date;
-use crate::manager::repository::DateRow;
+use crate::manager::repository::{DateRow, TaskRow, ITEM_DATE, ITEM_TASK};
 
 /// A reminder may go out up to this many days late, as long as the occurrence is still ahead.
 pub const CATCH_UP_DAYS: i64 = 3;
 const PAGE: i64 = 200;
 const SOURCE: &str = "planner";
 pub const EVENT_TYPE: &str = "planner.date_upcoming";
+pub const TASK_EVENT_TYPE: &str = "planner.task_due";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Due {
@@ -52,6 +53,59 @@ pub fn plan(row: &DateRow, cal: &LunarCalendar, today: NaiveDate) -> Vec<Due> {
         }
     }
     out
+}
+
+/// Reminders of one open task due today: the due date is its only occurrence. Pure.
+pub fn plan_task(row: &TaskRow, today: NaiveDate) -> Vec<Due> {
+    let Some(due) = row.due_date.filter(|_| row.status == "open") else {
+        return Vec::new();
+    };
+    row.remind_days_before
+        .iter()
+        .filter(|&&n| {
+            let target = today + ChronoDuration::days(n as i64);
+            let from = (target - ChronoDuration::days(CATCH_UP_DAYS)).max(today);
+            due >= from && due <= target
+        })
+        .map(|&n| Due {
+            occurrence: due,
+            days_before: n,
+            years: None,
+        })
+        .collect()
+}
+
+pub fn task_event_for(row: &TaskRow, d: &Due, today: NaiveDate, recipient: &str) -> NotifyEvent {
+    let days = (d.occurrence - today).num_days();
+    let date = fmt_date(d.occurrence);
+    let key = format!("planner:task:{}:{date}:d{}", row.id, d.days_before);
+    let fallback = if days == 0 {
+        format!("Due today: {}", row.title)
+    } else {
+        format!("Due in {days} days ({date}): {}", row.title)
+    };
+    NotifyEvent::new(
+        SOURCE,
+        TASK_EVENT_TYPE,
+        NotifyCategory::Reminder,
+        vec![recipient.to_string()],
+        fallback,
+    )
+    .event_id(deterministic_event_id(&key))
+    .severity(if days == 0 {
+        NotifySeverity::Warning
+    } else {
+        NotifySeverity::Info
+    })
+    .org(&row.org_id)
+    .params(json!({
+        "title": row.title,
+        "date": date,
+        "time": row.due_time.clone().unwrap_or_default(),
+        "days": days,
+    }))
+    .link(format!("/tasks?focus={}", row.id))
+    .dedup_key(key)
 }
 
 pub fn dedup_key(date_id: &str, d: &Due) -> String {
@@ -100,6 +154,7 @@ pub fn event_for(row: &DateRow, d: &Due, today: NaiveDate, recipient: &str) -> N
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SweepStats {
     pub dates: u32,
+    pub tasks: u32,
     pub enqueued: u32,
     pub already_sent: u32,
     pub no_recipient: u32,
@@ -107,16 +162,15 @@ pub struct SweepStats {
 }
 
 impl PlannerBiz {
-    /// Who gets a date's reminders: the person in charge, else the creator, if still a member.
-    async fn recipient(&self, row: &DateRow) -> anyhow::Result<Option<String>> {
-        for user in [
-            row.assignee_user_id.as_deref(),
-            Some(row.created_by.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if self.orgs.role(user, &row.org_id).await?.is_member() {
+    /// Who gets an item's reminders: the person in charge, else the creator, if still a member.
+    async fn recipient(
+        &self,
+        org_id: &str,
+        assignee: Option<&str>,
+        created_by: &str,
+    ) -> anyhow::Result<Option<String>> {
+        for user in [assignee, Some(created_by)].into_iter().flatten() {
+            if self.orgs.role(user, org_id).await?.is_member() {
                 return Ok(Some(user.to_string()));
             }
         }
@@ -148,7 +202,14 @@ impl PlannerBiz {
                     stats.module_off += due.len() as u32;
                     continue;
                 }
-                let Some(user) = self.recipient(&row).await? else {
+                let Some(user) = self
+                    .recipient(
+                        &row.org_id,
+                        row.assignee_user_id.as_deref(),
+                        &row.created_by,
+                    )
+                    .await?
+                else {
                     stats.no_recipient += due.len() as u32;
                     continue;
                 };
@@ -158,6 +219,59 @@ impl PlannerBiz {
                         .repo
                         .record_reminder(
                             outbox,
+                            ITEM_DATE,
+                            &row.id,
+                            d.occurrence,
+                            d.days_before,
+                            &ev,
+                            self.now_ts(),
+                        )
+                        .await?
+                    {
+                        stats.enqueued += 1;
+                    } else {
+                        stats.already_sent += 1;
+                    }
+                }
+            }
+        }
+
+        let mut after = String::new();
+        loop {
+            let page = self
+                .repo
+                .list_tasks_with_reminders_after(&after, PAGE)
+                .await?;
+            let Some(last) = page.last() else { break };
+            after = last.id.clone();
+            for row in page {
+                stats.tasks += 1;
+                let due = plan_task(&row, today);
+                if due.is_empty() {
+                    continue;
+                }
+                if !self.orgs.module_enabled(&row.org_id, super::MODULE).await? {
+                    stats.module_off += due.len() as u32;
+                    continue;
+                }
+                let Some(user) = self
+                    .recipient(
+                        &row.org_id,
+                        row.assignee_user_id.as_deref(),
+                        &row.created_by,
+                    )
+                    .await?
+                else {
+                    stats.no_recipient += due.len() as u32;
+                    continue;
+                };
+                for d in due {
+                    let ev = task_event_for(&row, &d, today, &user);
+                    if self
+                        .repo
+                        .record_reminder(
+                            outbox,
+                            ITEM_TASK,
                             &row.id,
                             d.occurrence,
                             d.days_before,
@@ -204,6 +318,7 @@ pub async fn run_daily(biz: std::sync::Arc<PlannerBiz>, outbox: MySqlOutbox, hou
         match biz.sweep_reminders(&outbox, today).await {
             Ok(s) => tracing::info!(
                 dates = s.dates,
+                tasks = s.tasks,
                 enqueued = s.enqueued,
                 already_sent = s.already_sent,
                 no_recipient = s.no_recipient,
@@ -289,6 +404,52 @@ mod tests {
         );
         assert_eq!(a.params["days"], 0);
         assert_eq!(a.link.as_deref(), Some("/dates?focus=d1"));
+    }
+
+    #[test]
+    fn task_reminders() {
+        let mut t = crate::manager::repository::TaskRow {
+            id: "t".into(),
+            org_id: "o".into(),
+            project_id: None,
+            parent_id: None,
+            title: "Gia hạn hộ chiếu".into(),
+            note: String::new(),
+            status: "open".into(),
+            priority: 0,
+            due_date: Some(d("2026-12-10")),
+            due_time: Some("09:00".into()),
+            tz: "Asia/Ho_Chi_Minh".into(),
+            repeat_rule: String::new(),
+            repeat_anchor: None,
+            next_task_id: None,
+            estimate_minutes: 0,
+            date_id: None,
+            budget_id: None,
+            assignee_user_id: None,
+            sort_order: 0,
+            completed_at: None,
+            completed_by: None,
+            created_by: "u".into(),
+            created_at: 0,
+            updated_at: 0,
+            remind_days_before: vec![7, 0],
+            subtask_count: 0,
+            subtask_done: 0,
+        };
+        assert_eq!(plan_task(&t, d("2026-12-03")).len(), 1);
+        assert_eq!(plan_task(&t, d("2026-12-05")).len(), 1); // 2 days late
+        assert!(plan_task(&t, d("2026-12-07")).is_empty());
+        let due = plan_task(&t, d("2026-12-10"));
+        assert_eq!(due[0].days_before, 0);
+        let ev = task_event_for(&t, &due[0], d("2026-12-10"), "u");
+        assert_eq!(
+            ev.dedup_key.as_deref(),
+            Some("planner:task:t:2026-12-10:d0")
+        );
+        assert_eq!(ev.params["time"], "09:00");
+        t.status = "done".into();
+        assert!(plan_task(&t, d("2026-12-10")).is_empty());
     }
 
     #[test]

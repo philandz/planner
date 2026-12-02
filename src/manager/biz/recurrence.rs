@@ -7,8 +7,10 @@
 //!   of the same number when the year has one. Original in a leap month → that leap month in
 //!   years that have it, the regular month otherwise.
 //! - One-off: the date itself.
+//! - Task repeats ([`Repeat`]): `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY;INTERVAL=n`, counted from the
+//!   first due date (anchor), so 31/01 monthly gives 28/02 then 31/03.
 
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, Months, NaiveDate};
 
 use super::lunar::{LunarCalendar, LunarDate};
 
@@ -146,6 +148,106 @@ pub fn next_on_or_after(rule: &Rule, cal: &LunarCalendar, today: NaiveDate) -> O
     occurrences(rule, cal, today, today + Duration::days(MAX_WINDOW_DAYS))
         .into_iter()
         .next()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freq {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repeat {
+    pub freq: Freq,
+    pub interval: u32,
+}
+
+pub const MAX_INTERVAL: u32 = 999;
+
+impl Repeat {
+    /// `""` → `None`. Accepts `FREQ=…` with an optional `INTERVAL=n` (1..=999), any order.
+    pub fn parse(s: &str) -> Result<Option<Repeat>, String> {
+        let s = s.trim();
+        if s.is_empty() {
+            return Ok(None);
+        }
+        let mut freq = None;
+        let mut interval = 1u32;
+        for part in s.split(';').filter(|p| !p.is_empty()) {
+            let (k, v) = part
+                .split_once('=')
+                .ok_or_else(|| format!("bad part {part:?}"))?;
+            match k.trim().to_ascii_uppercase().as_str() {
+                "FREQ" => {
+                    freq = Some(match v.trim().to_ascii_uppercase().as_str() {
+                        "DAILY" => Freq::Daily,
+                        "WEEKLY" => Freq::Weekly,
+                        "MONTHLY" => Freq::Monthly,
+                        "YEARLY" => Freq::Yearly,
+                        other => return Err(format!("unsupported FREQ {other}")),
+                    })
+                }
+                "INTERVAL" => {
+                    interval = v
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("bad INTERVAL {v:?}"))?;
+                    if !(1..=MAX_INTERVAL).contains(&interval) {
+                        return Err(format!("INTERVAL must be 1-{MAX_INTERVAL}"));
+                    }
+                }
+                other => return Err(format!("unsupported rule part {other}")),
+            }
+        }
+        let freq = freq.ok_or("FREQ is required")?;
+        Ok(Some(Repeat { freq, interval }))
+    }
+
+    pub fn to_rule(self) -> String {
+        let f = match self.freq {
+            Freq::Daily => "DAILY",
+            Freq::Weekly => "WEEKLY",
+            Freq::Monthly => "MONTHLY",
+            Freq::Yearly => "YEARLY",
+        };
+        format!("FREQ={f};INTERVAL={}", self.interval)
+    }
+
+    /// The n-th date of the series (n = 0 is the anchor). Months clamp to the month's end.
+    pub fn nth(self, anchor: NaiveDate, n: u32) -> Option<NaiveDate> {
+        let k = n.checked_mul(self.interval)?;
+        match self.freq {
+            Freq::Daily => anchor.checked_add_signed(Duration::days(k as i64)),
+            Freq::Weekly => anchor.checked_add_signed(Duration::weeks(k as i64)),
+            Freq::Monthly => anchor.checked_add_months(Months::new(k)),
+            Freq::Yearly => anchor.checked_add_months(Months::new(k.checked_mul(12)?)),
+        }
+    }
+
+    /// First date of the series strictly after `after`.
+    pub fn next_after(self, anchor: NaiveDate, after: NaiveDate) -> Option<NaiveDate> {
+        if anchor > after {
+            return Some(anchor);
+        }
+        let days = (after - anchor).num_days();
+        // A count that is at most the answer, so the loop below runs a step or two.
+        let unit = match self.freq {
+            Freq::Daily => 1,
+            Freq::Weekly => 7,
+            Freq::Monthly => 31,
+            Freq::Yearly => 366,
+        } * self.interval as i64;
+        let mut n = (days / unit).max(0) as u32;
+        loop {
+            let d = self.nth(anchor, n)?;
+            if d > after {
+                return Some(d);
+            }
+            n += 1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -291,5 +393,50 @@ mod tests {
             occurrences(&r, &cal, d("2000-01-01"), d("2100-01-01")).len(),
             2
         );
+    }
+
+    #[test]
+    fn task_repeats_keep_the_anchor() {
+        let monthly = Repeat::parse("FREQ=MONTHLY").unwrap().unwrap();
+        let a = d("2026-01-31");
+        assert_eq!(monthly.next_after(a, a), Some(d("2026-02-28")));
+        assert_eq!(
+            monthly.next_after(a, d("2026-02-28")),
+            Some(d("2026-03-31"))
+        );
+        let biweekly = Repeat::parse("interval=2;freq=weekly").unwrap().unwrap();
+        assert_eq!(biweekly.to_rule(), "FREQ=WEEKLY;INTERVAL=2");
+        assert_eq!(
+            biweekly.next_after(d("2026-12-01"), d("2026-12-20")),
+            Some(d("2026-12-29"))
+        );
+        let yearly = Repeat::parse("FREQ=YEARLY").unwrap().unwrap();
+        assert_eq!(
+            yearly.next_after(d("2024-02-29"), d("2024-03-01")),
+            Some(d("2025-02-28"))
+        );
+        let daily = Repeat::parse("FREQ=DAILY;INTERVAL=3").unwrap().unwrap();
+        assert_eq!(
+            daily.next_after(d("2026-12-01"), d("2026-11-01")),
+            Some(d("2026-12-01"))
+        );
+        assert_eq!(
+            daily.next_after(d("2026-12-01"), d("2026-12-05")),
+            Some(d("2026-12-07"))
+        );
+    }
+
+    #[test]
+    fn task_repeat_rejects_junk() {
+        assert_eq!(Repeat::parse("").unwrap(), None);
+        for bad in [
+            "FREQ=HOURLY",
+            "INTERVAL=2",
+            "FREQ=DAILY;INTERVAL=0",
+            "FREQ=DAILY;BYDAY=MO",
+            "nonsense",
+        ] {
+            assert!(Repeat::parse(bad).is_err(), "{bad}");
+        }
     }
 }
