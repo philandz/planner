@@ -1,7 +1,7 @@
 # planner
 
-Life OS service for **important dates** (`/dates`) and **tasks** (`/tasks`); calendar events
-come next. Org = workspace (ADR-0001): every member of the selected org sees its dates; members edit
+Life OS service for **important dates** (`/dates`), **tasks** (`/tasks`) and the **calendar**
+(`/calendar`). Org = workspace (ADR-0001): every member of the selected org sees its dates; members edit
 what they created or are in charge of, owners/admins edit everything. The org must have the
 `planner` module switched on (identity `IsModuleEnabled`, ADR-0002).
 
@@ -60,6 +60,22 @@ Needs the sibling checkouts `../protobuf` and `../libs`, like the other services
   follow ADR-0001 (own or in charge; owner/admin all). Deleting a project sends its tasks to the
   Inbox; deleting a task deletes its subtasks.
 - Reminders on the due date (`remind_days_before`) go through the same daily sweep as dates.
+
+## Calendar
+
+- **Calendars** colour events; every org gets "Lịch chung" (default, not deletable) on first use.
+  Deleting another calendar moves its events to the default one.
+- **Events**: all-day (dates, end inclusive) or timed (`HH:MM` in `tz`), up to 90 days long;
+  repeat with the task rule plus `repeat_until`. Editing a repeating event takes a scope:
+  `all` (the series; moving its dates drops edited occurrences), `this` (stored in
+  `planner_event_exceptions`, also used for cancelled ones) or `following` (the series is split:
+  the old one ends the day before, a new one starts).
+- **Agenda** (`GetAgenda`, ≤ 400 days): event occurrences, tasks with a due date, important-date
+  occurrences. Money items (recurring transactions, loan payments) are added by the web from
+  the budget services, read-only.
+- **ICS feed**: `GET /api/planner/ics/{token}.ics`, no login. Tokens are 64 hex chars, stored as
+  SHA-256, at most 10 per user and org, revocable; the feed answers 404 for a revoked token or
+  when its owner left the org. Window: 30 days back, 365 ahead; done tasks are left out.
 
 ## Lunar calendar
 
