@@ -720,3 +720,284 @@ async fn task_reminders_go_out_once() {
             .unwrap();
     assert_eq!(rows, 1);
 }
+
+fn weekly(title: &str) -> pb::EventInput {
+    pb::EventInput {
+        title: title.into(),
+        start_date: "2026-12-01".into(),
+        start_time: "19:00".into(),
+        end_time: "20:00".into(),
+        repeat: "FREQ=WEEKLY".into(),
+        ..Default::default()
+    }
+}
+
+async fn agenda(c: &Ctx, user: &str, from: &str, to: &str) -> Vec<pb::AgendaItem> {
+    c.biz
+        .get_agenda(
+            user,
+            pb::GetAgendaRequest {
+                org_id: c.org.clone(),
+                from: from.into(),
+                to: to.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items
+}
+
+#[tokio::test]
+async fn calendar_series_edits_and_agenda() {
+    let Some(c) = setup("2026-12-02").await else {
+        return;
+    };
+    let cals = c
+        .biz
+        .list_calendars(&c.member, &c.org)
+        .await
+        .unwrap()
+        .calendars;
+    assert_eq!(cals.len(), 1);
+    assert!(cals[0].is_default);
+    // Listing again does not add a second default.
+    assert_eq!(
+        c.biz
+            .list_calendars(&c.owner, &c.org)
+            .await
+            .unwrap()
+            .calendars
+            .len(),
+        1
+    );
+
+    let ev = c
+        .biz
+        .create_event(
+            &c.member,
+            pb::CreateEventRequest {
+                org_id: c.org.clone(),
+                event: Some(weekly("Họp gia đình")),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ev.calendar_id, cals[0].id);
+
+    // Move the 15/12 occurrence to the 16th, 08:00.
+    c.biz
+        .update_event(
+            &c.member,
+            pb::UpdateEventRequest {
+                id: ev.id.clone(),
+                event: Some(pb::EventInput {
+                    start_date: "2026-12-16".into(),
+                    start_time: "08:00".into(),
+                    end_time: "09:00".into(),
+                    repeat: String::new(),
+                    ..weekly("Họp gia đình (dời)")
+                }),
+                scope: "this".into(),
+                occurrence_date: "2026-12-15".into(),
+            },
+        )
+        .await
+        .unwrap();
+    // Cancel the 22nd.
+    c.biz
+        .delete_event(
+            &c.member,
+            pb::DeleteEventRequest {
+                id: ev.id.clone(),
+                scope: "this".into(),
+                occurrence_date: "2026-12-22".into(),
+            },
+        )
+        .await
+        .unwrap();
+    // From the 29th on, 20:00.
+    let split = c
+        .biz
+        .update_event(
+            &c.member,
+            pb::UpdateEventRequest {
+                id: ev.id.clone(),
+                event: Some(pb::EventInput {
+                    start_date: "2026-12-29".into(),
+                    start_time: "20:00".into(),
+                    end_time: "21:00".into(),
+                    ..weekly("Họp gia đình")
+                }),
+                scope: "following".into(),
+                occurrence_date: "2026-12-29".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_ne!(split.id, ev.id);
+
+    let items: Vec<_> = agenda(&c, &c.member, "2026-12-01", "2027-01-06")
+        .await
+        .into_iter()
+        .filter(|i| i.kind == "event")
+        .map(|i| (i.start_date, i.start_time, i.is_exception))
+        .collect();
+    assert_eq!(
+        items,
+        vec![
+            ("2026-12-01".to_string(), "19:00".to_string(), false),
+            ("2026-12-08".to_string(), "19:00".to_string(), false),
+            ("2026-12-16".to_string(), "08:00".to_string(), true),
+            ("2026-12-29".to_string(), "20:00".to_string(), false),
+            ("2027-01-05".to_string(), "20:00".to_string(), false),
+        ]
+    );
+
+    // Not an occurrence → InvalidArgument; outsiders → NotFound; members can't edit others' events.
+    let err = c
+        .biz
+        .delete_event(
+            &c.member,
+            pb::DeleteEventRequest {
+                id: split.id.clone(),
+                scope: "this".into(),
+                occurrence_date: "2026-12-30".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert_eq!(
+        c.biz
+            .get_event(&c.outsider, &ev.id)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    let err = c
+        .biz
+        .update_event(
+            &c.owner,
+            pb::UpdateEventRequest {
+                id: ev.id.clone(),
+                event: Some(weekly("x")),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(err.is_ok(), "owner edits anything");
+
+    // Tasks and dates join the agenda.
+    c.biz
+        .create_task(
+            &c.owner,
+            pb::CreateTaskRequest {
+                org_id: c.org.clone(),
+                task: Some(pb::TaskInput {
+                    due_date: "2026-12-10".into(),
+                    ..task("Đóng tiền")
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    c.biz
+        .create_date(
+            &c.owner,
+            pb::CreateDateRequest {
+                org_id: c.org.clone(),
+                date: Some(lunar_date("Giỗ ông", 11, 1)),
+            },
+        )
+        .await
+        .unwrap();
+    let kinds: Vec<_> = agenda(&c, &c.owner, "2026-12-01", "2027-01-31")
+        .await
+        .into_iter()
+        .map(|i| i.kind)
+        .collect();
+    assert!(kinds.contains(&"task".to_string()) && kinds.contains(&"date".to_string()));
+}
+
+#[tokio::test]
+async fn ics_feed_by_secret_token() {
+    let Some(c) = setup("2026-12-02").await else {
+        return;
+    };
+    c.biz
+        .create_event(
+            &c.owner,
+            pb::CreateEventRequest {
+                org_id: c.org.clone(),
+                event: Some(pb::EventInput {
+                    title: "Tất niên".into(),
+                    start_date: "2026-12-30".into(),
+                    all_day: true,
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let created = c
+        .biz
+        .create_ics_token(
+            &c.member,
+            pb::CreateIcsTokenRequest {
+                org_id: c.org.clone(),
+                label: "Điện thoại".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.token.len(), 64);
+    let feed = c.biz.ics_feed(&created.token).await.unwrap().ics;
+    assert!(feed.contains("SUMMARY:Tất niên"));
+    assert!(feed.contains("DTSTART;VALUE=DATE:20261230"));
+    assert!(feed.contains("X-WR-CALNAME:Philandz · Điện thoại"));
+
+    // Only the owner of the link sees or revokes it.
+    let mine = c
+        .biz
+        .list_ics_tokens(&c.member, &c.org)
+        .await
+        .unwrap()
+        .tokens;
+    assert_eq!(mine.len(), 1);
+    assert!(mine[0].last_used_at > 0);
+    assert!(c
+        .biz
+        .list_ics_tokens(&c.owner, &c.org)
+        .await
+        .unwrap()
+        .tokens
+        .is_empty());
+    let id = created.info.unwrap().id;
+    assert_eq!(
+        c.biz
+            .revoke_ics_token(&c.owner, &id)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+
+    // The owner of the link leaves the org: the feed is gone.
+    c.orgs.set(&c.member, &c.org, Role::None);
+    assert_eq!(
+        c.biz.ics_feed(&created.token).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    c.orgs.set(&c.member, &c.org, Role::Member);
+    c.biz.revoke_ics_token(&c.member, &id).await.unwrap();
+    assert_eq!(
+        c.biz.ics_feed(&created.token).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        c.biz.ics_feed("not-a-token").await.unwrap_err().code(),
+        Code::NotFound
+    );
+}
