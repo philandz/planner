@@ -402,3 +402,321 @@ async fn reminders_go_out_once_across_restarts() {
             .unwrap();
     assert_eq!(rows, 1);
 }
+
+fn task(title: &str) -> pb::TaskInput {
+    pb::TaskInput {
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+async fn list(c: &Ctx, user: &str, view: &str, project_id: &str, parent_id: &str) -> Vec<pb::Task> {
+    c.biz
+        .list_tasks(
+            user,
+            pb::ListTasksRequest {
+                org_id: c.org.clone(),
+                view: view.into(),
+                project_id: project_id.into(),
+                parent_id: parent_id.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .tasks
+}
+
+#[tokio::test]
+async fn task_views_projects_and_rights() {
+    let Some(c) = setup("2026-12-02").await else {
+        return;
+    };
+    let create = |input: pb::TaskInput, user: String| {
+        let org = c.org.clone();
+        let biz = &c.biz;
+        async move {
+            biz.create_task(
+                &user,
+                pb::CreateTaskRequest {
+                    org_id: org,
+                    task: Some(input),
+                },
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let project = c
+        .biz
+        .create_project(
+            &c.member,
+            pb::CreateProjectRequest {
+                org_id: c.org.clone(),
+                project: Some(pb::ProjectInput {
+                    name: "Sửa nhà".into(),
+                    color: "#ff8800".into(),
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let inbox = create(task("Gọi thợ"), c.owner.clone()).await;
+    let today = create(
+        pb::TaskInput {
+            due_date: "2026-12-02".into(),
+            ..task("Đóng tiền điện")
+        },
+        c.owner.clone(),
+    )
+    .await;
+    let overdue = create(
+        pb::TaskInput {
+            due_date: "2026-11-30".into(),
+            priority: 3,
+            ..task("Nộp thuế")
+        },
+        c.owner.clone(),
+    )
+    .await;
+    let later = create(
+        pb::TaskInput {
+            due_date: "2026-12-20".into(),
+            ..task("Mua quà")
+        },
+        c.owner.clone(),
+    )
+    .await;
+    let in_project = create(
+        pb::TaskInput {
+            project_id: project.id.clone(),
+            ..task("Sơn tường")
+        },
+        c.member.clone(),
+    )
+    .await;
+    let sub = create(
+        pb::TaskInput {
+            parent_id: in_project.id.clone(),
+            ..task("Mua sơn")
+        },
+        c.member.clone(),
+    )
+    .await;
+    assert_eq!(
+        sub.project_id, project.id,
+        "subtasks follow the parent's project"
+    );
+
+    let ids = |v: Vec<pb::Task>| v.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    assert!(ids(list(&c, &c.member, "inbox", "", "").await).contains(&inbox.id));
+    assert_eq!(
+        ids(list(&c, &c.member, "today", "", "").await),
+        vec![overdue.id.clone(), today.id.clone()]
+    );
+    assert_eq!(
+        ids(list(&c, &c.member, "upcoming", "", "").await),
+        vec![later.id.clone()]
+    );
+    let p = list(&c, &c.member, "project", &project.id, "").await;
+    assert_eq!(ids(p.clone()), vec![in_project.id.clone()]);
+    assert_eq!((p[0].subtask_count, p[0].subtask_done), (1, 0));
+    assert_eq!(
+        ids(list(&c, &c.member, "", "", &in_project.id).await),
+        vec![sub.id.clone()]
+    );
+
+    // Outsiders see nothing.
+    let err = c.biz.get_task(&c.outsider, &inbox.id).await.unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+
+    // A member ticks the owner's task but cannot edit or delete it.
+    let done = c
+        .biz
+        .complete_task(
+            &c.member,
+            pb::CompleteTaskRequest {
+                id: today.id.clone(),
+                done: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.task.unwrap().completed_by, c.member);
+    let err = c
+        .biz
+        .update_task(
+            &c.member,
+            pb::UpdateTaskRequest {
+                id: today.id.clone(),
+                task: Some(task("x")),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::PermissionDenied);
+    assert_eq!(
+        c.biz
+            .delete_task(&c.member, &today.id)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+    assert!(ids(list(&c, &c.member, "done", "", "").await).contains(&today.id));
+
+    // Reorder the inbox; deleting the project sends its task to the inbox.
+    let second = create(task("Dọn kho"), c.owner.clone()).await;
+    c.biz
+        .reorder_tasks(
+            &c.member,
+            pb::ReorderTasksRequest {
+                org_id: c.org.clone(),
+                task_ids: vec![second.id.clone(), inbox.id.clone(), "nope".into()],
+            },
+        )
+        .await
+        .unwrap();
+    let inbox_ids = ids(list(&c, &c.member, "inbox", "", "").await);
+    assert_eq!(&inbox_ids[..2], &[second.id.clone(), inbox.id.clone()]);
+    assert!(
+        c.biz
+            .delete_project(&c.member, &project.id)
+            .await
+            .unwrap()
+            .deleted
+    );
+    assert!(ids(list(&c, &c.member, "inbox", "", "").await).contains(&in_project.id));
+    // Deleting a parent deletes its subtasks.
+    assert!(
+        c.biz
+            .delete_task(&c.member, &in_project.id)
+            .await
+            .unwrap()
+            .deleted
+    );
+    assert_eq!(
+        c.biz.get_task(&c.member, &sub.id).await.unwrap_err().code(),
+        Code::NotFound
+    );
+}
+
+#[tokio::test]
+async fn repeating_task_opens_the_next_one_once() {
+    let Some(c) = setup("2026-02-28").await else {
+        return;
+    };
+    let t = c
+        .biz
+        .create_task(
+            &c.owner,
+            pb::CreateTaskRequest {
+                org_id: c.org.clone(),
+                task: Some(pb::TaskInput {
+                    due_date: "2026-01-31".into(),
+                    repeat: "FREQ=MONTHLY".into(),
+                    ..task("Đóng học phí")
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    c.biz
+        .create_task(
+            &c.owner,
+            pb::CreateTaskRequest {
+                org_id: c.org.clone(),
+                task: Some(pb::TaskInput {
+                    parent_id: t.id.clone(),
+                    ..task("Lấy biên lai")
+                }),
+            },
+        )
+        .await
+        .unwrap();
+
+    let first = c
+        .biz
+        .complete_task(
+            &c.owner,
+            pb::CompleteTaskRequest {
+                id: t.id.clone(),
+                done: true,
+            },
+        )
+        .await
+        .unwrap();
+    let next = first.next.expect("next task");
+    // Done late on 28/02: the series is anchored on the 31st → 31/03.
+    assert_eq!(next.due_date, "2026-03-31");
+    assert_eq!(next.repeat, "FREQ=MONTHLY;INTERVAL=1");
+    assert_eq!(next.subtask_count, 1, "subtasks copied open");
+
+    // Reopen and tick again: still a single next task.
+    c.biz
+        .complete_task(
+            &c.owner,
+            pb::CompleteTaskRequest {
+                id: t.id.clone(),
+                done: false,
+            },
+        )
+        .await
+        .unwrap();
+    let again = c
+        .biz
+        .complete_task(
+            &c.owner,
+            pb::CompleteTaskRequest {
+                id: t.id.clone(),
+                done: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(again.next.is_none());
+    let open: Vec<_> = list(&c, &c.owner, "upcoming", "", "")
+        .await
+        .into_iter()
+        .filter(|x| x.title == "Đóng học phí")
+        .collect();
+    assert_eq!(open.len(), 1);
+}
+
+#[tokio::test]
+async fn task_reminders_go_out_once() {
+    let Some(c) = setup("2026-12-02").await else {
+        return;
+    };
+    let t = c
+        .biz
+        .create_task(
+            &c.owner,
+            pb::CreateTaskRequest {
+                org_id: c.org.clone(),
+                task: Some(pb::TaskInput {
+                    due_date: "2026-12-03".into(),
+                    remind_days_before: vec![1],
+                    ..task("Gia hạn bảo hiểm xe")
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let outbox =
+        philand_event::MySqlOutbox::new(c.repo.pool().clone(), "planner_notify_outbox").unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+    let first = c.biz.sweep_reminders(&outbox, today).await.unwrap();
+    let second = c.biz.sweep_reminders(&outbox, today).await.unwrap();
+    assert!(first.enqueued >= 1);
+    assert_eq!(second.enqueued, 0);
+    let id = philand_event::deterministic_event_id(&format!("planner:task:{}:2026-12-03:d1", t.id));
+    let rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM planner_notify_outbox WHERE event_id = ?")
+            .bind(&id)
+            .fetch_one(c.repo.pool())
+            .await
+            .unwrap();
+    assert_eq!(rows, 1);
+}
