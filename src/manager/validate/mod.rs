@@ -435,6 +435,83 @@ pub fn calendar_input(input: Option<&pb::CalendarInput>) -> Result<(String, Stri
     Ok((p.name, p.color))
 }
 
+pub const ITEM_CATEGORIES: [&str; 6] = [
+    "electronics",
+    "appliance",
+    "vehicle",
+    "furniture",
+    "document",
+    "other",
+];
+
+/// An inventory item input, checked and normalised (Life OS M7.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemFields {
+    pub name: String,
+    pub category: String,
+    pub location: String,
+    pub purchase_date: Option<NaiveDate>,
+    pub price: f64,
+    pub currency: String,
+    pub warranty_until: Option<NaiveDate>,
+    pub maintenance_repeat: String,
+    pub maintenance_start: Option<NaiveDate>,
+    pub budget_id: Option<String>,
+    pub entry_id: Option<String>,
+    pub note: String,
+}
+
+fn optional_date(field: &str, v: &str) -> Result<Option<NaiveDate>, Status> {
+    if v.trim().is_empty() {
+        Ok(None)
+    } else {
+        parse_date(field, v).map(Some)
+    }
+}
+
+pub fn item_input(input: Option<&pb::ItemInput>) -> Result<ItemFields, Status> {
+    let it = input.ok_or_else(|| Status::invalid_argument("item is required"))?;
+    let category = if it.category.trim().is_empty() {
+        "other"
+    } else {
+        it.category.trim()
+    };
+    if !ITEM_CATEGORIES.contains(&category) {
+        return Err(Status::invalid_argument("unknown category"));
+    }
+    if !it.price.is_finite() || it.price < 0.0 || it.price > 1e15 {
+        return Err(Status::invalid_argument("price must be a positive number"));
+    }
+    let currency = if it.currency.trim().is_empty() {
+        "VND".to_string()
+    } else {
+        it.currency.trim().to_ascii_uppercase()
+    };
+    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_uppercase()) {
+        return Err(Status::invalid_argument("currency must be a 3-letter code"));
+    }
+    let repeat = it.maintenance_repeat.trim().to_string();
+    crate::manager::biz::recurrence::Repeat::parse(&repeat)
+        .map_err(|e| Status::invalid_argument(format!("maintenance_repeat: {e}")))?;
+    if repeat.len() > 60 {
+        return Err(Status::invalid_argument("maintenance_repeat is too long"));
+    }
+    Ok(ItemFields {
+        name: text("name", &it.name, 200, true)?,
+        category: category.to_string(),
+        location: text("location", &it.location, 120, false)?,
+        purchase_date: optional_date("purchase_date", &it.purchase_date)?,
+        price: it.price,
+        currency,
+        warranty_until: optional_date("warranty_until", &it.warranty_until)?,
+        maintenance_repeat: repeat,
+        maintenance_start: optional_date("maintenance_start", &it.maintenance_start)?,
+        budget_id: optional_id("budget_id", &it.budget_id)?,
+        entry_id: optional_id("entry_id", &it.entry_id)?,
+        note: text("note", &it.note, 2000, false)?,
+    })
+}
+
 /// `from..=to`, at most [`crate::manager::biz::recurrence::MAX_WINDOW_DAYS`] days.
 pub fn window(from: &str, to: &str) -> Result<(NaiveDate, NaiveDate), Status> {
     let f = parse_date("from", from)?;
@@ -660,5 +737,49 @@ mod tests {
         assert!(window("2026-01-01", "2026-12-31").is_ok());
         assert!(window("2026-01-01", "2027-03-01").is_err());
         assert!(window("2026-02-01", "2026-01-01").is_err());
+    }
+
+    #[test]
+    fn item_inputs() {
+        let ok = pb::ItemInput {
+            name: " Tủ lạnh ".into(),
+            category: "appliance".into(),
+            price: 12_990_000.0,
+            currency: "vnd".into(),
+            warranty_until: "2028-12-02".into(),
+            maintenance_repeat: "FREQ=MONTHLY;INTERVAL=6".into(),
+            ..Default::default()
+        };
+        let f = item_input(Some(&ok)).unwrap();
+        assert_eq!((f.name.as_str(), f.currency.as_str()), ("Tủ lạnh", "VND"));
+        assert_eq!(f.warranty_until, NaiveDate::from_ymd_opt(2028, 12, 2));
+        for bad in [
+            pb::ItemInput {
+                name: "".into(),
+                ..ok.clone()
+            },
+            pb::ItemInput {
+                category: "pet".into(),
+                ..ok.clone()
+            },
+            pb::ItemInput {
+                price: -1.0,
+                ..ok.clone()
+            },
+            pb::ItemInput {
+                currency: "dong".into(),
+                ..ok.clone()
+            },
+            pb::ItemInput {
+                warranty_until: "2/12/2028".into(),
+                ..ok.clone()
+            },
+            pb::ItemInput {
+                maintenance_repeat: "FREQ=HOURLY".into(),
+                ..ok.clone()
+            },
+        ] {
+            assert!(item_input(Some(&bad)).is_err(), "{bad:?}");
+        }
     }
 }

@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 
 use crate::manager::biz::lunar::LunarDate;
-use crate::manager::repository::{ContactRow, DateRow, ProjectRow, TaskRow};
+use crate::manager::repository::{ContactRow, DateRow, ItemRow, ProjectRow, TaskRow};
 use crate::pb::service::planner as pb;
 
 pub fn fmt_date(d: NaiveDate) -> String {
@@ -109,5 +109,30 @@ pub fn project_to_pb(p: &ProjectRow) -> pb::Project {
         created_by: p.created_by.clone(),
         created_at: p.created_at,
         updated_at: p.updated_at,
+    }
+}
+
+pub fn item_to_pb(it: &ItemRow) -> pb::Item {
+    let date = |d: Option<NaiveDate>| d.map(fmt_date).unwrap_or_default();
+    pb::Item {
+        id: it.id.clone(),
+        org_id: it.org_id.clone(),
+        name: it.name.clone(),
+        category: it.category.clone(),
+        location: it.location.clone(),
+        purchase_date: date(it.purchase_date),
+        price: it.price,
+        currency: it.currency.clone(),
+        warranty_until: date(it.warranty_until),
+        warranty_date_id: it.warranty_date_id.clone().unwrap_or_default(),
+        maintenance_repeat: it.maintenance_repeat.clone(),
+        maintenance_task_id: it.maintenance_task_id.clone().unwrap_or_default(),
+        maintenance_due: date(it.maintenance_due),
+        budget_id: it.budget_id.clone().unwrap_or_default(),
+        entry_id: it.entry_id.clone().unwrap_or_default(),
+        note: it.note.clone(),
+        created_by: it.created_by.clone(),
+        created_at: it.created_at,
+        updated_at: it.updated_at,
     }
 }

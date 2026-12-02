@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod contacts;
 pub mod dates;
 pub mod events;
+pub mod items;
 pub mod lunar;
 pub mod recurrence;
 pub mod reminders;

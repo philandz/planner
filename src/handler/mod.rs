@@ -371,4 +371,44 @@ impl PlannerService for PlannerHandler {
             self.biz.ics_feed(&r.into_inner().token).await?,
         ))
     }
+
+    async fn list_items(
+        &self,
+        r: Request<pb::ListItemsRequest>,
+    ) -> Result<Response<pb::ListItemsResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.list_items(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn create_item(
+        &self,
+        r: Request<pb::CreateItemRequest>,
+    ) -> Result<Response<pb::Item>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.create_item(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn update_item(
+        &self,
+        r: Request<pb::UpdateItemRequest>,
+    ) -> Result<Response<pb::Item>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.update_item(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn delete_item(
+        &self,
+        r: Request<pb::DeleteItemRequest>,
+    ) -> Result<Response<pb::DeleteItemResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.delete_item(&user, &r.into_inner().id).await?,
+        ))
+    }
 }

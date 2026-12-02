@@ -1001,3 +1001,183 @@ async fn ics_feed_by_secret_token() {
         Code::NotFound
     );
 }
+
+#[tokio::test]
+async fn inventory_items_keep_their_warranty_date_and_maintenance_task() {
+    let Some(c) = setup("2026-12-02").await else {
+        return;
+    };
+    let input = |name: &str, warranty: &str, repeat: &str| pb::ItemInput {
+        name: name.into(),
+        category: "appliance".into(),
+        price: 12_990_000.0,
+        warranty_until: warranty.into(),
+        maintenance_repeat: repeat.into(),
+        maintenance_start: "2027-06-01".into(),
+        ..Default::default()
+    };
+    let it = c
+        .biz
+        .create_item(
+            &c.member,
+            pb::CreateItemRequest {
+                org_id: c.org.clone(),
+                item: Some(input("Máy lạnh", "2028-12-02", "FREQ=MONTHLY;INTERVAL=6")),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!it.warranty_date_id.is_empty() && !it.maintenance_task_id.is_empty());
+    assert_eq!(it.maintenance_due, "2027-06-01");
+    let date = c
+        .biz
+        .get_date(&c.member, &it.warranty_date_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            date.title.as_str(),
+            date.kind.as_str(),
+            date.solar_date.as_str()
+        ),
+        ("Hết bảo hành: Máy lạnh", "warranty", "2028-12-02")
+    );
+    assert_eq!(date.remind_days_before, vec![30, 7]);
+    let task = c
+        .biz
+        .get_task(&c.member, &it.maintenance_task_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (task.title.as_str(), task.repeat.as_str()),
+        ("Bảo dưỡng: Máy lạnh", "FREQ=MONTHLY;INTERVAL=6")
+    );
+
+    // Renaming follows; the task keeps its schedule.
+    let mut renamed = input(
+        "Máy lạnh phòng ngủ",
+        "2028-12-02",
+        "FREQ=MONTHLY;INTERVAL=6",
+    );
+    renamed.maintenance_start = String::new();
+    let it2 = c
+        .biz
+        .update_item(
+            &c.member,
+            pb::UpdateItemRequest {
+                id: it.id.clone(),
+                item: Some(renamed.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        c.biz
+            .get_date(&c.member, &it2.warranty_date_id)
+            .await
+            .unwrap()
+            .title,
+        "Hết bảo hành: Máy lạnh phòng ngủ"
+    );
+    assert_eq!(it2.maintenance_due, "2027-06-01");
+
+    // Done once: the item follows the next occurrence.
+    c.biz
+        .complete_task(
+            &c.member,
+            pb::CompleteTaskRequest {
+                id: it.maintenance_task_id.clone(),
+                done: true,
+            },
+        )
+        .await
+        .unwrap();
+    let listed = c
+        .biz
+        .list_items(
+            &c.member,
+            pb::ListItemsRequest {
+                org_id: c.org.clone(),
+                q: "phòng ngủ".into(),
+                category: String::new(),
+            },
+        )
+        .await
+        .unwrap()
+        .items;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].maintenance_due, "2027-12-01");
+    assert_ne!(listed[0].maintenance_task_id, it.maintenance_task_id);
+
+    // Clearing the warranty removes the date; others can't edit; delete removes the task too.
+    let cleared = c
+        .biz
+        .update_item(
+            &c.member,
+            pb::UpdateItemRequest {
+                id: it.id.clone(),
+                item: Some(pb::ItemInput {
+                    warranty_until: String::new(),
+                    ..renamed.clone()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(cleared.warranty_date_id.is_empty());
+    assert_eq!(
+        c.biz
+            .get_date(&c.member, &it.warranty_date_id)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    let other = c
+        .biz
+        .create_item(
+            &c.owner,
+            pb::CreateItemRequest {
+                org_id: c.org.clone(),
+                item: Some(input("Xe máy", "", "")),
+            },
+        )
+        .await
+        .unwrap();
+    let e = c
+        .biz
+        .update_item(
+            &c.member,
+            pb::UpdateItemRequest {
+                id: other.id.clone(),
+                item: Some(input("x", "", "")),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), Code::PermissionDenied);
+    assert_eq!(
+        c.biz
+            .list_items(
+                &c.outsider,
+                pb::ListItemsRequest {
+                    org_id: c.org.clone(),
+                    ..Default::default()
+                }
+            )
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    let task_id = listed[0].maintenance_task_id.clone();
+    assert!(c.biz.delete_item(&c.member, &it.id).await.unwrap().deleted);
+    assert_eq!(
+        c.biz
+            .get_task(&c.member, &task_id)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+}
