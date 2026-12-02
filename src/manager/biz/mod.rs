@@ -1,7 +1,9 @@
 //! Business rules of the planner service.
 
+pub mod calendar;
 pub mod contacts;
 pub mod dates;
+pub mod events;
 pub mod lunar;
 pub mod recurrence;
 pub mod reminders;

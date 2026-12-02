@@ -237,4 +237,138 @@ impl PlannerService for PlannerHandler {
             self.biz.delete_project(&user, &r.into_inner().id).await?,
         ))
     }
+
+    async fn list_calendars(
+        &self,
+        r: Request<pb::ListCalendarsRequest>,
+    ) -> Result<Response<pb::ListCalendarsResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz
+                .list_calendars(&user, &r.into_inner().org_id)
+                .await?,
+        ))
+    }
+
+    async fn create_calendar(
+        &self,
+        r: Request<pb::CreateCalendarRequest>,
+    ) -> Result<Response<pb::Calendar>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.create_calendar(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn update_calendar(
+        &self,
+        r: Request<pb::UpdateCalendarRequest>,
+    ) -> Result<Response<pb::Calendar>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.update_calendar(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn delete_calendar(
+        &self,
+        r: Request<pb::DeleteCalendarRequest>,
+    ) -> Result<Response<pb::DeleteCalendarResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.delete_calendar(&user, &r.into_inner().id).await?,
+        ))
+    }
+
+    async fn get_event(
+        &self,
+        r: Request<pb::GetEventRequest>,
+    ) -> Result<Response<pb::Event>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.get_event(&user, &r.into_inner().id).await?,
+        ))
+    }
+
+    async fn create_event(
+        &self,
+        r: Request<pb::CreateEventRequest>,
+    ) -> Result<Response<pb::Event>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.create_event(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn update_event(
+        &self,
+        r: Request<pb::UpdateEventRequest>,
+    ) -> Result<Response<pb::Event>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.update_event(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn delete_event(
+        &self,
+        r: Request<pb::DeleteEventRequest>,
+    ) -> Result<Response<pb::DeleteEventResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.delete_event(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn get_agenda(
+        &self,
+        r: Request<pb::GetAgendaRequest>,
+    ) -> Result<Response<pb::GetAgendaResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.get_agenda(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn create_ics_token(
+        &self,
+        r: Request<pb::CreateIcsTokenRequest>,
+    ) -> Result<Response<pb::CreateIcsTokenResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.create_ics_token(&user, r.into_inner()).await?,
+        ))
+    }
+
+    async fn list_ics_tokens(
+        &self,
+        r: Request<pb::ListIcsTokensRequest>,
+    ) -> Result<Response<pb::ListIcsTokensResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz
+                .list_ics_tokens(&user, &r.into_inner().org_id)
+                .await?,
+        ))
+    }
+
+    async fn revoke_ics_token(
+        &self,
+        r: Request<pb::RevokeIcsTokenRequest>,
+    ) -> Result<Response<pb::RevokeIcsTokenResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.revoke_ics_token(&user, &r.into_inner().id).await?,
+        ))
+    }
+
+    /// No user header: the secret token in the URL is the credential.
+    async fn get_ics_feed(
+        &self,
+        r: Request<pb::GetIcsFeedRequest>,
+    ) -> Result<Response<pb::GetIcsFeedResponse>, Status> {
+        Ok(Response::new(
+            self.biz.ics_feed(&r.into_inner().token).await?,
+        ))
+    }
 }
