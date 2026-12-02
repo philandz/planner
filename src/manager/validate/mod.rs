@@ -332,6 +332,109 @@ pub fn project_input(input: Option<&pb::ProjectInput>) -> Result<ProjectFields, 
     })
 }
 
+/// An event input, checked and normalised.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventFields {
+    pub calendar_id: Option<String>,
+    pub title: String,
+    pub note: String,
+    pub location: String,
+    pub all_day: bool,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub repeat: Option<crate::manager::biz::recurrence::Repeat>,
+    pub repeat_until: Option<NaiveDate>,
+}
+
+/// Longest single event (a trip, a holiday).
+pub const MAX_EVENT_DAYS: i64 = 90;
+
+pub fn event_input(input: Option<&pb::EventInput>) -> Result<EventFields, Status> {
+    let i = input.ok_or_else(|| Status::invalid_argument("event is required"))?;
+    let start_date = parse_date("start_date", &i.start_date)?;
+    if !(2000..=2199).contains(&chrono::Datelike::year(&start_date)) {
+        return Err(Status::invalid_argument(
+            "start_date must be between 2000 and 2199",
+        ));
+    }
+    let end_date = if i.end_date.trim().is_empty() {
+        start_date
+    } else {
+        parse_date("end_date", &i.end_date)?
+    };
+    if end_date < start_date {
+        return Err(Status::invalid_argument(
+            "end_date must not be before start_date",
+        ));
+    }
+    if (end_date - start_date).num_days() > MAX_EVENT_DAYS {
+        return Err(Status::invalid_argument(format!(
+            "an event lasts at most {MAX_EVENT_DAYS} days"
+        )));
+    }
+    let time = |field: &str, v: &str| -> Result<Option<String>, Status> {
+        match v.trim() {
+            "" => Ok(None),
+            t => chrono::NaiveTime::parse_from_str(t, "%H:%M")
+                .map(|_| Some(t.to_string()))
+                .map_err(|_| Status::invalid_argument(format!("{field} must be HH:MM"))),
+        }
+    };
+    let (start_time, end_time) = if i.all_day {
+        (None, None)
+    } else {
+        let s = time("start_time", &i.start_time)?
+            .ok_or_else(|| Status::invalid_argument("a timed event needs start_time"))?;
+        let e = time("end_time", &i.end_time)?.unwrap_or_else(|| s.clone());
+        if end_date == start_date && e < s {
+            return Err(Status::invalid_argument(
+                "end_time must not be before start_time",
+            ));
+        }
+        (Some(s), Some(e))
+    };
+    let repeat = crate::manager::biz::recurrence::Repeat::parse(&i.repeat)
+        .map_err(|e| Status::invalid_argument(format!("repeat: {e}")))?;
+    let repeat_until = match (repeat, i.repeat_until.trim()) {
+        (_, "") => None,
+        (None, _) => return Err(Status::invalid_argument("repeat_until needs a repeat")),
+        (Some(_), u) => {
+            let u = parse_date("repeat_until", u)?;
+            if u < start_date {
+                return Err(Status::invalid_argument(
+                    "repeat_until must not be before start_date",
+                ));
+            }
+            Some(u)
+        }
+    };
+    Ok(EventFields {
+        calendar_id: optional_id("calendar_id", &i.calendar_id)?,
+        title: text("title", &i.title, 300, true)?,
+        note: text("note", &i.note, 5000, false)?,
+        location: text("location", &i.location, 300, false)?,
+        all_day: i.all_day,
+        start_date,
+        end_date,
+        start_time,
+        end_time,
+        repeat,
+        repeat_until,
+    })
+}
+
+pub fn calendar_input(input: Option<&pb::CalendarInput>) -> Result<(String, String), Status> {
+    let c = input.ok_or_else(|| Status::invalid_argument("calendar is required"))?;
+    let p = project_input(Some(&pb::ProjectInput {
+        name: c.name.clone(),
+        color: c.color.clone(),
+        ..Default::default()
+    }))?;
+    Ok((p.name, p.color))
+}
+
 /// `from..=to`, at most [`crate::manager::biz::recurrence::MAX_WINDOW_DAYS`] days.
 pub fn window(from: &str, to: &str) -> Result<(NaiveDate, NaiveDate), Status> {
     let f = parse_date("from", from)?;
@@ -496,6 +599,60 @@ mod tests {
             ..Default::default()
         }))
         .is_err());
+    }
+
+    #[test]
+    fn event_inputs() {
+        let base = pb::EventInput {
+            title: "Họp".into(),
+            start_date: "2026-12-05".into(),
+            start_time: "19:00".into(),
+            end_time: "20:00".into(),
+            repeat: "FREQ=WEEKLY".into(),
+            repeat_until: "2027-03-01".into(),
+            ..Default::default()
+        };
+        let f = event_input(Some(&base)).unwrap();
+        assert_eq!(f.end_date, f.start_date);
+        assert_eq!(f.end_time.as_deref(), Some("20:00"));
+        let all_day = event_input(Some(&pb::EventInput {
+            all_day: true,
+            ..base.clone()
+        }))
+        .unwrap();
+        assert_eq!(all_day.start_time, None);
+        for bad in [
+            pb::EventInput {
+                start_time: "".into(),
+                ..base.clone()
+            },
+            pb::EventInput {
+                end_time: "18:00".into(),
+                ..base.clone()
+            },
+            pb::EventInput {
+                end_date: "2026-12-04".into(),
+                ..base.clone()
+            },
+            pb::EventInput {
+                end_date: "2027-06-01".into(),
+                ..base.clone()
+            },
+            pb::EventInput {
+                repeat: "".into(),
+                ..base.clone()
+            },
+            pb::EventInput {
+                repeat_until: "2026-12-01".into(),
+                ..base.clone()
+            },
+            pb::EventInput {
+                title: " ".into(),
+                ..base.clone()
+            },
+        ] {
+            assert!(event_input(Some(&bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
