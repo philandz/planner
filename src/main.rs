@@ -40,7 +40,15 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("lunar table loaded: {first} .. {last}");
 
     let identity = Arc::new(IdentityClient::connect_lazy(&config.identity_grpc_url)?);
-    let biz = Arc::new(PlannerBiz::new(repo.clone(), identity, cal));
+    let biz = Arc::new(
+        PlannerBiz::new(repo.clone(), identity, cal)
+            .with_orphan_grace_days(config.orphan_grace_days),
+    );
+    // Members who left (ADR-0001 §5): mark what they held ownerless, delete it after the grace period.
+    tokio::spawn(planner::manager::biz::orphans::run_daily(
+        biz.clone(),
+        config.reminder_hour,
+    ));
 
     // Reminders (ADR-0003 §5): off unless NOTIFY_PUBLISH_ENABLED, like the other producers.
     let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);

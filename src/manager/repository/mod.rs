@@ -9,6 +9,7 @@ use crate::manager::biz::lunar::LunarMonth;
 
 mod calendar;
 mod items;
+pub mod orphans;
 mod tasks;
 pub use calendar::{CalendarRow, IcsTokenRow};
 pub use items::ItemRow;

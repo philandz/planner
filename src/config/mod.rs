@@ -10,6 +10,8 @@ pub struct PlannerConfig {
     pub identity_grpc_url: String,
     /// Hour (Asia/Ho_Chi_Minh) of the daily reminder sweep.
     pub reminder_hour: u32,
+    /// Days owners have to hand over what a member who left held (ADR-0001 §5).
+    pub orphan_grace_days: i64,
 }
 
 fn var(name: &str, default: &str) -> String {
@@ -35,6 +37,11 @@ impl PlannerConfig {
                 .ok()
                 .filter(|h| *h < 24)
                 .unwrap_or(7),
+            orphan_grace_days: var("PLANNER_ORPHAN_GRACE_DAYS", "30")
+                .parse::<i64>()
+                .ok()
+                .filter(|d| *d >= 1)
+                .unwrap_or(30),
         })
     }
 }

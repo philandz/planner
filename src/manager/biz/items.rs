@@ -288,6 +288,7 @@ impl PlannerBiz {
             entry_id: None,
             note: String::new(),
             created_by: user_id.to_string(),
+            assignee_user_id: None,
             created_at: now,
             updated_at: now,
         };
@@ -305,7 +306,7 @@ impl PlannerBiz {
         r: pb::UpdateItemRequest,
     ) -> Result<pb::Item, Status> {
         let (prev, scope) = self.item_scope(user_id, &r.id).await?;
-        if !scope.can_edit(&prev.created_by, None) {
+        if !scope.can_edit(&prev.created_by, prev.assignee_user_id.as_deref()) {
             return Err(Status::permission_denied(
                 "only its creator, owners and admins change this item",
             ));
@@ -328,7 +329,7 @@ impl PlannerBiz {
         id: &str,
     ) -> Result<pb::DeleteItemResponse, Status> {
         let (it, scope) = self.item_scope(user_id, id).await?;
-        if !scope.can_edit(&it.created_by, None) {
+        if !scope.can_edit(&it.created_by, it.assignee_user_id.as_deref()) {
             return Err(Status::permission_denied(
                 "only its creator, owners and admins change this item",
             ));

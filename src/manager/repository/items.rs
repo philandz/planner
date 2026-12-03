@@ -25,6 +25,8 @@ pub struct ItemRow {
     pub entry_id: Option<String>,
     pub note: String,
     pub created_by: String,
+    /// Person in charge after an owner handed the item over (ADR-0001 §5); None = whoever added it.
+    pub assignee_user_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -32,7 +34,7 @@ pub struct ItemRow {
 const ITEM_COLS: &str = "i.id, i.org_id, i.name, i.category, i.location, i.purchase_date, i.price, \
      i.currency, i.warranty_until, i.warranty_date_id, i.maintenance_repeat, i.maintenance_task_id, \
      t.due_date AS maintenance_due, i.budget_id, i.entry_id, COALESCE(i.note, '') AS note, \
-     i.created_by, i.created_at, i.updated_at";
+     i.created_by, i.assignee_user_id, i.created_at, i.updated_at";
 
 /// The maintenance task's due date comes along (an open task that still exists).
 const FROM: &str = "planner_items i LEFT JOIN planner_tasks t ON t.id = i.maintenance_task_id \
@@ -57,6 +59,7 @@ fn item_from_row(r: &sqlx::mysql::MySqlRow) -> Result<ItemRow, sqlx::Error> {
         entry_id: r.try_get("entry_id")?,
         note: r.try_get("note")?,
         created_by: r.try_get("created_by")?,
+        assignee_user_id: r.try_get("assignee_user_id")?,
         created_at: r.try_get("created_at")?,
         updated_at: r.try_get("updated_at")?,
     })

@@ -1181,3 +1181,116 @@ async fn inventory_items_keep_their_warranty_date_and_maintenance_task() {
         Code::NotFound
     );
 }
+
+/// ADR-0001 §5: what a member who left held becomes ownerless; owners hand it over before the
+/// grace period ends, or it is deleted after it.
+#[tokio::test]
+async fn member_who_leaves_leaves_ownerless_things_behind() {
+    let Some(c) = setup("2026-12-03").await else {
+        return;
+    };
+    let mut mine = task("Gọi thợ sửa máy lạnh");
+    mine.assignee_user_id = c.member.clone();
+    let t = c
+        .biz
+        .create_task(
+            &c.member,
+            pb::CreateTaskRequest {
+                org_id: c.org.clone(),
+                task: Some(mine),
+            },
+        )
+        .await
+        .unwrap();
+    let item = c
+        .biz
+        .create_item(
+            &c.member,
+            pb::CreateItemRequest {
+                org_id: c.org.clone(),
+                item: Some(pb::ItemInput {
+                    name: "Máy lạnh phòng ngủ".into(),
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Before leaving, the member sees what they would leave behind.
+    let h = c.biz.my_holdings(&c.member, &c.org).await.unwrap();
+    assert_eq!(
+        (h.open_tasks, h.dates, h.items, h.grace_days),
+        (1, 0, 1, 30)
+    );
+
+    // Only owners and admins see the ownerless list.
+    assert_eq!(
+        c.biz
+            .list_orphans(&c.member, &c.org)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+
+    c.orgs.set(&c.member, &c.org, Role::None);
+    let list = c.biz.list_orphans(&c.owner, &c.org).await.unwrap();
+    let mut kinds: Vec<_> = list
+        .orphans
+        .iter()
+        .map(|o| (o.kind.as_str(), o.orphaned_from == c.member))
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, vec![("item", true), ("task", true)]);
+    let o = &list.orphans[0];
+    assert_eq!(o.expires_at - o.orphaned_at, 30 * 86_400);
+
+    // Handing it to someone outside the org is refused; to a member it works, once.
+    let assign = |kind: &str, id: &str, user: &str| pb::AssignOrphanRequest {
+        org_id: c.org.clone(),
+        kind: kind.into(),
+        id: id.into(),
+        user_id: user.into(),
+    };
+    assert_eq!(
+        c.biz
+            .assign_orphan(&c.owner, assign("task", &t.id, &c.outsider))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::InvalidArgument
+    );
+    c.biz
+        .assign_orphan(&c.owner, assign("task", &t.id, &c.owner))
+        .await
+        .unwrap();
+    assert_eq!(
+        c.biz
+            .assign_orphan(&c.owner, assign("task", &t.id, &c.owner))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        c.biz
+            .my_holdings(&c.owner, &c.org)
+            .await
+            .unwrap()
+            .open_tasks,
+        1
+    );
+
+    // After the grace period the item nobody took is deleted; the handed-over task stays.
+    let later = c.biz.now_ts() + 31 * 86_400;
+    let deleted = c
+        .repo
+        .delete_expired_orphans(later - 30 * 86_400, later)
+        .await
+        .unwrap();
+    assert!(deleted >= 1);
+    let left = c.biz.list_orphans(&c.owner, &c.org).await.unwrap();
+    assert!(left.orphans.iter().all(|o| o.id != item.id));
+    assert!(c.biz.get_task(&c.owner, &t.id).await.is_ok());
+}

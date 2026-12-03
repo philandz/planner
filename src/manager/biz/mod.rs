@@ -6,6 +6,7 @@ pub mod dates;
 pub mod events;
 pub mod items;
 pub mod lunar;
+pub mod orphans;
 pub mod recurrence;
 pub mod reminders;
 pub mod tasks;
@@ -30,6 +31,8 @@ pub struct PlannerBiz {
     pub(crate) orgs: Arc<dyn OrgDirectory>,
     pub(crate) cal: Arc<LunarCalendar>,
     pub(crate) clock: Clock,
+    /// Days owners have to hand over what a departed member held (ADR-0001 §5).
+    pub(crate) orphan_grace_days: i64,
 }
 
 /// The caller inside one org: every org-data access goes through one of these (ADR-0001 §8).
@@ -93,7 +96,13 @@ impl PlannerBiz {
             orgs,
             cal,
             clock: Arc::new(Utc::now),
+            orphan_grace_days: orphans::DEFAULT_GRACE_DAYS,
         }
+    }
+
+    pub fn with_orphan_grace_days(mut self, days: i64) -> Self {
+        self.orphan_grace_days = days.max(1);
+        self
     }
 
     /// For tests: a fixed "now".

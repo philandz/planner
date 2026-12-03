@@ -411,4 +411,34 @@ impl PlannerService for PlannerHandler {
             self.biz.delete_item(&user, &r.into_inner().id).await?,
         ))
     }
+
+    async fn get_my_holdings(
+        &self,
+        r: Request<pb::GetMyHoldingsRequest>,
+    ) -> Result<Response<pb::Holdings>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.my_holdings(&user, &r.into_inner().org_id).await?,
+        ))
+    }
+
+    async fn list_orphans(
+        &self,
+        r: Request<pb::ListOrphansRequest>,
+    ) -> Result<Response<pb::ListOrphansResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.list_orphans(&user, &r.into_inner().org_id).await?,
+        ))
+    }
+
+    async fn assign_orphan(
+        &self,
+        r: Request<pb::AssignOrphanRequest>,
+    ) -> Result<Response<pb::AssignOrphanResponse>, Status> {
+        let user = user_id_from_metadata(r.metadata())?;
+        Ok(Response::new(
+            self.biz.assign_orphan(&user, r.into_inner()).await?,
+        ))
+    }
 }
