@@ -178,24 +178,34 @@ impl PlannerBiz {
         req: pb::CreateDateRequest,
     ) -> Result<pb::ImportantDate, Status> {
         let scope = self.scope(user_id, &req.org_id).await?;
-        let mut f = validate::date_input(req.date.as_ref(), &self.cal)?;
+        let row = self.new_date_row(&scope, req.date.as_ref()).await?;
+        self.repo.insert_date(&row).await.map_err(db_err)?;
+        Ok(self.with_next(&row, self.today()))
+    }
+
+    /// Validates a new date and builds its row without storing it (inventory stores it together
+    /// with the item, in one transaction).
+    pub(super) async fn new_date_row(
+        &self,
+        scope: &Scope,
+        input: Option<&pb::ImportantDateInput>,
+    ) -> Result<DateRow, Status> {
+        let mut f = validate::date_input(input, &self.cal)?;
         // Nobody named: the creator is in charge (gets the reminders).
         if f.assignee_user_id.is_none() {
             f.assignee_user_id = Some(scope.user_id.clone());
         }
-        self.check_links(&scope, &f, Some(scope.user_id.as_str()))
+        self.check_links(scope, &f, Some(scope.user_id.as_str()))
             .await?;
         let now = self.now_ts();
-        let row = Self::row_from_fields(
+        Ok(Self::row_from_fields(
             uuid::Uuid::new_v4().to_string(),
-            &scope,
+            scope,
             f,
             scope.user_id.clone(),
             now,
             now,
-        );
-        self.repo.insert_date(&row).await.map_err(db_err)?;
-        Ok(self.with_next(&row, self.today()))
+        ))
     }
 
     pub async fn update_date(

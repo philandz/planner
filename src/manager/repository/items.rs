@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use sqlx::Row;
 
-use super::PlannerRepository;
+use super::{DateRow, PlannerRepository, TaskRow};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
@@ -114,7 +114,21 @@ impl PlannerRepository {
         .transpose()
     }
 
-    pub async fn insert_item(&self, it: &ItemRow) -> Result<(), sqlx::Error> {
+    /// Inserts an item with its warranty date and maintenance task in one transaction: all of
+    /// them are stored, or none is.
+    pub async fn insert_item_with_links(
+        &self,
+        it: &ItemRow,
+        date: Option<&DateRow>,
+        task: Option<&TaskRow>,
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if let Some(d) = date {
+            Self::insert_date_tx(&mut tx, d).await?;
+        }
+        if let Some(t) = task {
+            Self::insert_task_tx(&mut tx, t).await?;
+        }
         sqlx::query(
             "INSERT INTO planner_items (id, org_id, name, category, location, purchase_date, price, \
              currency, warranty_until, warranty_date_id, maintenance_repeat, maintenance_task_id, \
@@ -139,9 +153,9 @@ impl PlannerRepository {
         .bind(&it.created_by)
         .bind(it.created_at)
         .bind(it.updated_at)
-        .execute(self.pool())
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await
     }
 
     pub async fn update_item(&self, it: &ItemRow) -> Result<(), sqlx::Error> {

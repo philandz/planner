@@ -14,12 +14,39 @@ use crate::pb::service::planner as pb;
 /// Days before a warranty ends to remind.
 pub const WARRANTY_REMINDERS: [i32; 2] = [30, 7];
 
+/// Longest title a date or a task accepts (`validate::date_input` / `task_input`).
+pub const LINK_TITLE_MAX: usize = 200;
+
+/// `prefix` + `name`, shortened with "…" so the whole title fits `LINK_TITLE_MAX` characters:
+/// an item name may already use the full 200.
+fn link_title(prefix: &str, name: &str) -> String {
+    let room = LINK_TITLE_MAX - prefix.chars().count();
+    if name.chars().count() <= room {
+        return format!("{prefix}{name}");
+    }
+    let cut: String = name.chars().take(room - 1).collect();
+    format!("{prefix}{}…", cut.trim_end())
+}
+
 pub fn warranty_title(name: &str) -> String {
-    format!("Hết bảo hành: {name}")
+    link_title("Hết bảo hành: ", name)
 }
 
 pub fn maintenance_title(name: &str) -> String {
-    format!("Bảo dưỡng: {name}")
+    link_title("Bảo dưỡng: ", name)
+}
+
+fn warranty_input(title: String, until: NaiveDate) -> pb::ImportantDateInput {
+    pb::ImportantDateInput {
+        title,
+        kind: "warranty".into(),
+        calendar: "solar".into(),
+        solar_date: fmt_date(until),
+        repeat: "none".into(),
+        leap_policy: "normal".into(),
+        remind_days_before: WARRANTY_REMINDERS.to_vec(),
+        ..Default::default()
+    }
 }
 
 /// Treats "already gone" as done: the person may have removed the date or task by hand.
@@ -89,16 +116,7 @@ impl PlannerBiz {
         // Warranty → a one-off important date.
         match (it.warranty_until, it.warranty_date_id.clone()) {
             (Some(until), existing) => {
-                let input = pb::ImportantDateInput {
-                    title: warranty_title(&it.name),
-                    kind: "warranty".into(),
-                    calendar: "solar".into(),
-                    solar_date: fmt_date(until),
-                    repeat: "none".into(),
-                    leap_policy: "normal".into(),
-                    remind_days_before: WARRANTY_REMINDERS.to_vec(),
-                    ..Default::default()
-                };
+                let input = warranty_input(warranty_title(&it.name), until);
                 let updated = match existing {
                     Some(id) => match self
                         .update_date(
@@ -293,10 +311,34 @@ impl PlannerBiz {
             updated_at: now,
         };
         Self::apply(&mut it, f);
-        self.repo.insert_item(&it).await.map_err(db_err)?;
-        self.sync_item_links(user_id, &scope, &mut it, start)
-            .await?;
-        self.repo.update_item(&it).await.map_err(db_err)?;
+
+        // Build and validate the warranty date and the maintenance task first, then store all
+        // three in one transaction: a bad input or a failed write leaves nothing behind.
+        let date = match it.warranty_until {
+            Some(until) => {
+                let input = warranty_input(warranty_title(&it.name), until);
+                Some(self.new_date_row(&scope, Some(&input)).await?)
+            }
+            None => None,
+        };
+        let task = if it.maintenance_repeat.is_empty() {
+            None
+        } else {
+            let input = pb::TaskInput {
+                title: maintenance_title(&it.name),
+                due_date: fmt_date(start.unwrap_or_else(|| self.today())),
+                repeat: it.maintenance_repeat.clone(),
+                remind_days_before: vec![1],
+                ..Default::default()
+            };
+            Some(self.new_task_row(&scope, Some(&input)).await?)
+        };
+        it.warranty_date_id = date.as_ref().map(|d| d.id.clone());
+        it.maintenance_task_id = task.as_ref().map(|t| t.id.clone());
+        self.repo
+            .insert_item_with_links(&it, date.as_ref(), task.as_ref())
+            .await
+            .map_err(db_err)?;
         self.reread(&it.id).await
     }
 
@@ -316,6 +358,22 @@ impl PlannerBiz {
         let mut it = prev.clone();
         Self::apply(&mut it, f);
         it.updated_at = self.now_ts();
+        // Check what the links will be before writing any of them, so bad input changes nothing.
+        if let Some(until) = it.warranty_until {
+            validate::date_input(
+                Some(&warranty_input(warranty_title(&it.name), until)),
+                &self.cal,
+            )?;
+        }
+        if !it.maintenance_repeat.is_empty() {
+            validate::task_input(Some(&pb::TaskInput {
+                title: maintenance_title(&it.name),
+                due_date: fmt_date(start.unwrap_or_else(|| self.today())),
+                repeat: it.maintenance_repeat.clone(),
+                remind_days_before: vec![1],
+                ..Default::default()
+            }))?;
+        }
         self.sync_item_links(user_id, &scope, &mut it, start)
             .await?;
         self.repo.update_item(&it).await.map_err(db_err)?;
@@ -346,5 +404,22 @@ impl PlannerBiz {
             .await
             .map_err(db_err)?;
         Ok(pb::DeleteItemResponse { deleted })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_titles_fit_even_for_the_longest_name() {
+        let name = "Đ".repeat(200);
+        for t in [warranty_title(&name), maintenance_title(&name)] {
+            assert_eq!(t.chars().count(), LINK_TITLE_MAX);
+            assert!(t.ends_with('…'));
+        }
+        assert_eq!(warranty_title("Tủ lạnh"), "Hết bảo hành: Tủ lạnh");
+        let exact = "a".repeat(LINK_TITLE_MAX - "Bảo dưỡng: ".chars().count());
+        assert_eq!(maintenance_title(&exact), format!("Bảo dưỡng: {exact}"));
     }
 }

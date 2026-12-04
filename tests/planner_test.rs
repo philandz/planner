@@ -1294,3 +1294,124 @@ async fn member_who_leaves_leaves_ownerless_things_behind() {
     assert!(left.orphans.iter().all(|o| o.id != item.id));
     assert!(c.biz.get_task(&c.owner, &t.id).await.is_ok());
 }
+
+/// Rows of this org in the item, date and task tables (soft-deleted ones included).
+async fn inventory_rows(c: &Ctx) -> (i64, i64, i64) {
+    let count = |table: &'static str| {
+        let org = c.org.clone();
+        let pool = c.repo.pool().clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {table} WHERE org_id = ?"))
+                .bind(org)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    (
+        count("planner_items").await,
+        count("planner_dates").await,
+        count("planner_tasks").await,
+    )
+}
+
+#[tokio::test]
+async fn inventory_item_with_the_longest_name_is_stored_whole_or_not_at_all() {
+    let Some(c) = setup("2026-12-04").await else {
+        return;
+    };
+    let name = "Tủ lạnh ".repeat(25); // 200 characters
+    assert_eq!(name.chars().count(), 200);
+    let req = || pb::CreateItemRequest {
+        org_id: c.org.clone(),
+        item: Some(pb::ItemInput {
+            name: name.clone(),
+            category: "appliance".into(),
+            warranty_until: "2028-12-04".into(),
+            maintenance_repeat: "FREQ=MONTHLY;INTERVAL=6".into(),
+            ..Default::default()
+        }),
+    };
+
+    // The generated titles used to run past 200 characters: 400 after the item was stored.
+    let it = c.biz.create_item(&c.owner, req()).await.unwrap();
+    assert_eq!(inventory_rows(&c).await, (1, 1, 1));
+    let date = c
+        .biz
+        .get_date(&c.owner, &it.warranty_date_id)
+        .await
+        .unwrap();
+    let task = c
+        .biz
+        .get_task(&c.owner, &it.maintenance_task_id)
+        .await
+        .unwrap();
+    assert_eq!(date.title.chars().count(), 200);
+    assert_eq!(task.title.chars().count(), 200);
+    assert!(date.title.starts_with("Hết bảo hành: Tủ lạnh") && date.title.ends_with('…'));
+
+    // A retry is a second item with its own date and task, nothing half-made.
+    c.biz.create_item(&c.owner, req()).await.unwrap();
+    assert_eq!(inventory_rows(&c).await, (2, 2, 2));
+
+    // Bad input stores nothing.
+    let mut bad = req();
+    bad.item.as_mut().unwrap().maintenance_repeat = "FREQ=SOMETIMES".into();
+    assert!(c.biz.create_item(&c.owner, bad).await.is_err());
+    let mut long = req();
+    long.item.as_mut().unwrap().name = "x".repeat(201);
+    assert!(c.biz.create_item(&c.owner, long).await.is_err());
+    assert_eq!(inventory_rows(&c).await, (2, 2, 2));
+}
+
+#[tokio::test]
+async fn inventory_write_failing_halfway_leaves_no_rows() {
+    let Some(c) = setup("2026-12-04").await else {
+        return;
+    };
+    let it = c
+        .biz
+        .create_item(
+            &c.owner,
+            pb::CreateItemRequest {
+                org_id: c.org.clone(),
+                item: Some(pb::ItemInput {
+                    name: "Máy giặt".into(),
+                    category: "appliance".into(),
+                    warranty_until: "2028-12-04".into(),
+                    maintenance_repeat: "FREQ=MONTHLY;INTERVAL=3".into(),
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(inventory_rows(&c).await, (1, 1, 1));
+
+    // Same item, date and task, but the task id collides with the stored one: the insert of the
+    // task fails after the date went in, and the whole transaction must roll back.
+    let item = c.repo.get_item(&it.id).await.unwrap().unwrap();
+    let mut date = c
+        .repo
+        .find_date(&it.warranty_date_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = c
+        .repo
+        .find_task(&it.maintenance_task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut item2 = item.clone();
+    item2.id = uuid::Uuid::new_v4().to_string();
+    date.id = uuid::Uuid::new_v4().to_string();
+    assert!(c
+        .repo
+        .insert_item_with_links(&item2, Some(&date), Some(&task))
+        .await
+        .is_err());
+    assert_eq!(inventory_rows(&c).await, (1, 1, 1));
+    assert!(c.repo.find_date(&date.id).await.unwrap().is_none());
+    assert!(c.repo.get_item(&item2.id).await.unwrap().is_none());
+}

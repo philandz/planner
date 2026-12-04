@@ -203,7 +203,7 @@ impl PlannerRepository {
         Ok(rows.pop())
     }
 
-    async fn insert_task_tx(
+    pub(crate) async fn insert_task_tx(
         tx: &mut Transaction<'_, MySql>,
         t: &TaskRow,
     ) -> Result<(), sqlx::Error> {

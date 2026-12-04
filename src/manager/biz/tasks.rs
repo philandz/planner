@@ -199,10 +199,22 @@ impl PlannerBiz {
         req: pb::CreateTaskRequest,
     ) -> Result<pb::Task, Status> {
         let scope = self.scope(user_id, &req.org_id).await?;
-        let mut f = validate::task_input(req.task.as_ref())?;
-        self.check_task_links(&scope, &mut f, None).await?;
+        let row = self.new_task_row(&scope, req.task.as_ref()).await?;
+        self.repo.insert_task(&row).await.map_err(db_err)?;
+        Ok(task_to_pb(&row))
+    }
+
+    /// Validates a new task and builds its row without storing it (inventory stores it together
+    /// with the item, in one transaction).
+    pub(super) async fn new_task_row(
+        &self,
+        scope: &Scope,
+        input: Option<&pb::TaskInput>,
+    ) -> Result<TaskRow, Status> {
+        let mut f = validate::task_input(input)?;
+        self.check_task_links(scope, &mut f, None).await?;
         let now = self.now_ts();
-        let row = TaskRow {
+        Ok(TaskRow {
             id: uuid::Uuid::new_v4().to_string(),
             org_id: scope.org_id.clone(),
             project_id: f.project_id,
@@ -234,9 +246,7 @@ impl PlannerBiz {
             remind_days_before: f.remind_days_before,
             subtask_count: 0,
             subtask_done: 0,
-        };
-        self.repo.insert_task(&row).await.map_err(db_err)?;
-        Ok(task_to_pb(&row))
+        })
     }
 
     pub async fn update_task(

@@ -267,8 +267,11 @@ impl PlannerRepository {
         Ok(())
     }
 
-    pub async fn insert_date(&self, d: &DateRow) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+    /// Inserts a date and its reminder rules inside the caller's transaction.
+    pub(crate) async fn insert_date_tx(
+        tx: &mut Transaction<'_, MySql>,
+        d: &DateRow,
+    ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO planner_dates (id, org_id, title, kind, calendar, solar_date, lunar_year, \
              lunar_month, lunar_day, lunar_leap, repeat_rule, leap_policy, note, contact_id, budget_id, \
@@ -295,9 +298,14 @@ impl PlannerRepository {
         .bind(&d.created_by)
         .bind(d.created_at)
         .bind(d.updated_at)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        Self::replace_reminders(&mut tx, ITEM_DATE, &d.id, &d.remind_days_before).await?;
+        Self::replace_reminders(tx, ITEM_DATE, &d.id, &d.remind_days_before).await
+    }
+
+    pub async fn insert_date(&self, d: &DateRow) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        Self::insert_date_tx(&mut tx, d).await?;
         tx.commit().await
     }
 
