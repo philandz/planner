@@ -1415,3 +1415,103 @@ async fn inventory_write_failing_halfway_leaves_no_rows() {
     assert!(c.repo.find_date(&date.id).await.unwrap().is_none());
     assert!(c.repo.get_item(&item2.id).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn inventory_rename_refused_on_a_linked_task_changes_nothing() {
+    let Some(c) = setup("2026-12-04").await else {
+        return;
+    };
+    let it = c
+        .biz
+        .create_item(
+            &c.owner,
+            pb::CreateItemRequest {
+                org_id: c.org.clone(),
+                item: Some(pb::ItemInput {
+                    name: "Điều hoà".into(),
+                    category: "appliance".into(),
+                    warranty_until: "2028-12-04".into(),
+                    maintenance_repeat: "FREQ=MONTHLY;INTERVAL=6".into(),
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    // QA: the item and its warranty date go to a new member; the maintenance task stays the owner's.
+    for (table, id) in [
+        ("planner_items", &it.id),
+        ("planner_dates", &it.warranty_date_id),
+    ] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET assignee_user_id = ? WHERE id = ?"
+        ))
+        .bind(&c.member)
+        .bind(id)
+        .execute(c.repo.pool())
+        .await
+        .unwrap();
+    }
+    let task_before = c
+        .biz
+        .get_task(&c.owner, &it.maintenance_task_id)
+        .await
+        .unwrap();
+    assert_ne!(task_before.assignee_user_id, c.member);
+
+    let rename = pb::UpdateItemRequest {
+        id: it.id.clone(),
+        item: Some(pb::ItemInput {
+            name: "Điều hoà phòng ngủ".into(),
+            category: "appliance".into(),
+            warranty_until: "2028-12-04".into(),
+            maintenance_repeat: "FREQ=MONTHLY;INTERVAL=6".into(),
+            ..Default::default()
+        }),
+    };
+    let err = c
+        .biz
+        .update_item(&c.member, rename.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied);
+
+    // Nothing moved: item, date and task keep their names.
+    let item = c.repo.get_item(&it.id).await.unwrap().unwrap();
+    let date = c
+        .biz
+        .get_date(&c.owner, &it.warranty_date_id)
+        .await
+        .unwrap();
+    let task = c
+        .biz
+        .get_task(&c.owner, &it.maintenance_task_id)
+        .await
+        .unwrap();
+    assert_eq!(item.name, "Điều hoà");
+    assert_eq!(date.title, "Hết bảo hành: Điều hoà");
+    assert_eq!(task.title, task_before.title);
+
+    // Deleting is refused the same way, before the date goes.
+    let err = c.biz.delete_item(&c.member, &it.id).await.unwrap_err();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied);
+    assert!(c
+        .repo
+        .find_date(&it.warranty_date_id)
+        .await
+        .unwrap()
+        .is_some());
+
+    // The owner (who may edit all three) renames them together.
+    c.biz.update_item(&c.owner, rename).await.unwrap();
+    let date = c
+        .biz
+        .get_date(&c.owner, &it.warranty_date_id)
+        .await
+        .unwrap();
+    assert_eq!(date.title, "Hết bảo hành: Điều hoà phòng ngủ");
+    assert_eq!(
+        c.repo.get_item(&it.id).await.unwrap().unwrap().name,
+        "Điều hoà phòng ngủ"
+    );
+}

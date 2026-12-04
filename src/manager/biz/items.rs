@@ -374,10 +374,49 @@ impl PlannerBiz {
                 ..Default::default()
             }))?;
         }
+        // The warranty date and maintenance task are changed with the caller's rights: if one of
+        // them is someone else's, refuse before touching anything (QA: a 403 on the task used to
+        // leave the date renamed and the item unchanged).
+        self.check_links_editable(&scope, &prev, false).await?;
         self.sync_item_links(user_id, &scope, &mut it, start)
             .await?;
         self.repo.update_item(&it).await.map_err(db_err)?;
         self.reread(&it.id).await
+    }
+
+    /// PermissionDenied when the caller may not change the item's existing warranty date or
+    /// maintenance task (same rule as `update_date` / `update_task`). An update only touches an
+    /// open task; a delete touches it whatever its status. Missing ones are fine.
+    async fn check_links_editable(
+        &self,
+        scope: &Scope,
+        prev: &ItemRow,
+        any_task_status: bool,
+    ) -> Result<(), Status> {
+        if let Some(id) = &prev.warranty_date_id {
+            if let Some(d) = self.repo.find_date(id).await.map_err(db_err)? {
+                if d.org_id == scope.org_id
+                    && !scope.can_edit(&d.created_by, d.assignee_user_id.as_deref())
+                {
+                    return Err(Status::permission_denied(
+                        "the item's warranty date belongs to someone else; ask them or an admin",
+                    ));
+                }
+            }
+        }
+        if let Some(id) = &prev.maintenance_task_id {
+            if let Some(t) = self.repo.find_task(id).await.map_err(db_err)? {
+                if t.org_id == scope.org_id
+                    && (any_task_status || t.status == "open")
+                    && !scope.can_edit(&t.created_by, t.assignee_user_id.as_deref())
+                {
+                    return Err(Status::permission_denied(
+                        "the item's maintenance task belongs to someone else; ask them or an admin",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Removes the item with its warranty date and maintenance task.
@@ -392,6 +431,7 @@ impl PlannerBiz {
                 "only its creator, owners and admins change this item",
             ));
         }
+        self.check_links_editable(&scope, &it, true).await?;
         if let Some(d) = &it.warranty_date_id {
             ignore_missing(self.delete_date(user_id, d).await)?;
         }
