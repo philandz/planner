@@ -55,18 +55,29 @@ struct Ctx {
 }
 
 /// Tests run in parallel: migrate (and seed) once before any of them reads the table.
-static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+///
+/// The lock serialises the migration. `tokio::sync::OnceCell::get_or_init` does not:
+/// every `#[tokio::test]` gets its own runtime, so several tests can enter the
+/// initialiser at once and run `run_idempotent` concurrently. sqlx locking is off
+/// in that helper, so two migrators race, the second one fails its ALTER with
+/// "Duplicate column name", and the columns it was adding never land — which
+/// left `planner_items.assignee_user_id` missing and failed the inventory tests.
+static MIGRATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static MIGRATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 async fn setup(today: &str) -> Option<Ctx> {
     let Ok(url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL not set: skipping planner integration tests");
         return None;
     };
-    MIGRATED
-        .get_or_init(|| async {
+    // Migrate once, under the lock, so only one migrator touches the schema.
+    if !MIGRATED.load(std::sync::atomic::Ordering::Relaxed) {
+        let _guard = MIGRATE_LOCK.lock().await;
+        if !MIGRATED.load(std::sync::atomic::Ordering::Relaxed) {
             PlannerRepository::new(&url).await.expect("migrate");
-        })
-        .await;
+            MIGRATED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let repo = PlannerRepository::from_pool(sqlx::MySqlPool::connect(&url).await.unwrap());
     let cal =
         Arc::new(LunarCalendar::from_months(repo.load_lunar_months().await.unwrap()).unwrap());
