@@ -1,0 +1,140 @@
+[
+  {
+    "start_date": "1906-04-23",
+    "lunar": "1906/4",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "new moon (UTC+8) on 1906-04-24, 7 min from midnight"
+    ]
+  },
+  {
+    "start_date": "1914-11-17",
+    "lunar": "1914/10",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "new moon (UTC+8) on 1914-11-18, 2 min from midnight"
+    ]
+  },
+  {
+    "start_date": "1916-02-03",
+    "lunar": "1916/1",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "new moon (UTC+8) on 1916-02-04, 5 min from midnight"
+    ]
+  },
+  {
+    "start_date": "1920-11-10",
+    "lunar": "1920/10",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "new moon (UTC+8) on 1920-11-11, 5 min from midnight"
+    ]
+  },
+  {
+    "start_date": "1925-01-25",
+    "lunar": "1925/1",
+    "verdict": "astronomy",
+    "note": "Tết Ất Sửu: new moon 22:45 UTC+8 on 24/01, well clear of midnight; also the Chinese New Year date. lunar-date-vn has 25/01.",
+    "reasons": [
+      "new moon (UTC+8) on 1925-01-24, 75 min from midnight"
+    ]
+  },
+  {
+    "start_date": "2054-05-07",
+    "lunar": "2054/4",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2054-05-07 lunar-date-vn 2054/4/1 / vietnamese-date 2054/4/0",
+      "new moon (UTC+7) on 2054-05-08, 1 min from midnight"
+    ]
+  },
+  {
+    "start_date": "2062-03-11",
+    "lunar": "2062/2",
+    "verdict": "keep",
+    "note": "vietnamese-date returns a different/invalid day here; lunar-date-vn agrees with the new moon; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2062-04-09 lunar-date-vn 2062/2/30 / vietnamese-date 2062/3/0"
+    ]
+  },
+  {
+    "start_date": "2072-12-09",
+    "lunar": "2072/11",
+    "verdict": "keep",
+    "note": "vietnamese-date returns a different/invalid day here; lunar-date-vn agrees with the new moon; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2072-12-09 lunar-date-vn 2072/11/1 / vietnamese-date 2072/10/30"
+    ]
+  },
+  {
+    "start_date": "2077-11-15",
+    "lunar": "2077/10",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2077-11-15 lunar-date-vn 2077/10/1 / vietnamese-date 2077/9/30",
+      "new moon (UTC+7) on 2077-11-16, 0 min from midnight"
+    ]
+  },
+  {
+    "start_date": "2085-10-18",
+    "lunar": "2085/9",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "new moon (UTC+7) on 2085-10-19, 0 min from midnight"
+    ]
+  },
+  {
+    "start_date": "2130-05-07",
+    "lunar": "2130/4",
+    "verdict": "keep",
+    "note": "vietnamese-date returns a different/invalid day here; lunar-date-vn agrees with the new moon; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2130-05-07 lunar-date-vn 2130/4/1 / vietnamese-date 2130/3/30"
+    ]
+  },
+  {
+    "start_date": "2150-05-26",
+    "lunar": "2150/5",
+    "verdict": "keep",
+    "note": "vietnamese-date returns a different/invalid day here; lunar-date-vn agrees with the new moon; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2150-05-26 lunar-date-vn 2150/5/1 / vietnamese-date 2150/4/30"
+    ]
+  },
+  {
+    "start_date": "2159-05-17",
+    "lunar": "2159/4",
+    "verdict": "keep",
+    "note": "vietnamese-date returns a different/invalid day here; lunar-date-vn agrees with the new moon; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2159-05-17 lunar-date-vn 2159/4/1 / vietnamese-date 2159/3/30"
+    ]
+  },
+  {
+    "start_date": "2175-01-22",
+    "lunar": "2175/1",
+    "verdict": "keep",
+    "note": "New moon within minutes of midnight: below the precision of the checks; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2175-01-22 lunar-date-vn 2175/1/1 / vietnamese-date 2174/12/30",
+      "new moon (UTC+7) on 2175-01-23, 0 min from midnight"
+    ]
+  },
+  {
+    "start_date": "2199-01-26",
+    "lunar": "2199/1",
+    "verdict": "keep",
+    "note": "vietnamese-date returns a different/invalid day here; lunar-date-vn agrees with the new moon; keep lunar-date-vn.",
+    "reasons": [
+      "libraries: 2199-01-26 lunar-date-vn 2199/1/1 / vietnamese-date 2198/12/30"
+    ]
+  }
+]

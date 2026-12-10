@@ -21,6 +21,7 @@ sqlx = { version = "0.7", features = ["mysql", "runtime-tokio", "chrono", "migra
 tonic = "0.12"
 prost = "0.13"
 async-trait = "0.1"
+sha2 = "0.10"
 philand_logging     = { package = "logging",     path = "../libs/logging" }
 philand_configs     = { package = "configs",     path = "../libs/configs" }
 philand_application = { package = "application", path = "../libs/application" }

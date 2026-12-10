@@ -1,0 +1,14 @@
+{
+  "name": "planner-lunar-tools",
+  "private": true,
+  "description": "Generates planner_lunar_months (ADR-0004). Run once when a library version changes.",
+  "scripts": {
+    "generate": "node gen-lunar-months.js > ../../migrations/20261202000002_seed_lunar_months.sql",
+    "report": "node gen-lunar-months.js --report"
+  },
+  "dependencies": {
+    "astronomy-engine": "2.1.19",
+    "lunar-date-vn": "1.0.6",
+    "vietnamese-date": "1.1.1"
+  }
+}
